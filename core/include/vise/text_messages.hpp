@@ -90,21 +90,8 @@ inline constexpr uint64_t text_message_add_native_hash = 0x5649534554584D31ull; 
 inline constexpr const char* text_message_add_native_name = "VISE::_ADD_TEXT_MESSAGE";
 inline constexpr uint32_t text_message_add_native_args = 1u;
 
-// More of the script heap's layout (see script_heap.hpp).
+// The script heap's dictionaries (see script_heap.hpp for the rest).
 namespace script_heap {
-
-// The young part, from its own base: [young, young + young_last].
-inline constexpr uint64_t young_last = 0x1FFFFFull;
-// One card byte covers this many bytes of heap (as a shift).
-inline constexpr unsigned card_shift = 9u;
-
-// Any object starts with its class; a class holds its type id.
-inline constexpr std::size_t class_type_id = 0x10u;
-
-// List: class, items array, size, version.
-inline constexpr std::size_t list_items = 0x08u;
-inline constexpr std::size_t list_size = 0x10u;    // u32
-inline constexpr std::size_t list_version = 0x14u; // u32
 
 // Dictionary: class, buckets (an array of i32, one per entry), entries,
 // count, version, free list, free count. A bucket holds the index of the

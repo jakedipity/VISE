@@ -3663,8 +3663,11 @@ bool test_phone_contacts_bridge()
         std::memcpy(array + 0x20u, &klass, sizeof(klass));
         return array;
     };
-    // The fake objects reside outside both GC windows.
-    const uint64_t young = 1u, old = 1u, cards = 1u;
+    // The list is in the heap, five cards in, and the array it grows into is young.
+    std::vector<uint8_t> card_bytes(script_heap::span >> script_heap::card_shift);
+    const uint64_t young = reinterpret_cast<uint64_t>(grown_array);
+    const uint64_t old = reinterpret_cast<uint64_t>(list) - (5u << script_heap::card_shift);
+    const uint64_t cards = reinterpret_cast<uint64_t>(card_bytes.data());
     runtime.game.phone_young_base = &young;
     runtime.game.phone_old_base = &old;
     runtime.game.phone_cards = &cards;
@@ -3708,6 +3711,7 @@ bool test_phone_contacts_bridge()
     store(binding, 0x4C4u, 10u);
     CHECK(peek(false, event) == 0u && read32(list, 0x10u) == 2u);
     CHECK(g_fake.phone_appended_calls == 1 && read_ptr(list, 8u) == grown_array);
+    CHECK(card_bytes[5] == 1u);
     CHECK(read_ptr(grown_array, 0x28u) == wrapper && read32(row, 8u) == 42u);
     auto* custom_row = read_ptr(read_ptr(grown_array, 0x30u), 8u);
     CHECK(read32(custom_row, 8u) == id && read32(custom_row, 0x18u) == 412u);

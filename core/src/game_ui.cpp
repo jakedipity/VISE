@@ -6,6 +6,7 @@
 #include <vise/map_shapes.hpp>
 #include <vise/overlay_asset_validation.hpp>
 #include <vise/save_blob.hpp>
+#include <vise/script_heap.hpp>
 #include <vise/script_memory_cache.hpp>
 #include <vise/text_messages.hpp>
 
@@ -6245,12 +6246,14 @@ vise_status_t phone_wallpaper_set_impl(
 
 // Growable list and array layouts, absolute from the object start (the class
 // pointer is the first 8 bytes).
-constexpr uint64_t phone_list_storage = 0x8u;
-constexpr uint64_t phone_list_count = 0x10u;
-constexpr uint64_t phone_list_changes = 0x14u;
-constexpr uint64_t phone_array_room = 0xCu;
-constexpr uint64_t phone_array_length = 0x8u;
-constexpr uint64_t phone_array_elements = 0x28u;
+constexpr uint64_t phone_list_storage = script_heap::list_items;
+constexpr uint64_t phone_list_count = script_heap::list_size;
+constexpr uint64_t phone_list_changes = script_heap::list_version;
+constexpr uint64_t phone_array_room = script_heap::array_capacity;
+constexpr uint64_t phone_array_length = script_heap::array_length;
+constexpr uint64_t phone_array_stride = script_heap::array_element_size;
+constexpr uint64_t phone_array_class = script_heap::array_element_class;
+constexpr uint64_t phone_array_elements = script_heap::array_elements;
 constexpr uint64_t phone_wrapper_item = 0x8u;
 constexpr uint64_t phone_wrapper_word = 0x10u;
 // Grid item 0x5E564F80 (0x20 bytes): id, label hash, icon asset key, dot.
@@ -6716,8 +6719,8 @@ void phone_grid_field_probe(void* user) noexcept
         !phone_read(list + phone_list_count, count) ||
         !phone_read(storage + phone_array_length, length) ||
         !phone_read(storage + phone_array_room, room) ||
-        !phone_read(storage + 0x10u, stride) || stride != sizeof(uint64_t) ||
-        !phone_read(storage + 0x20u, klass) || !klass ||
+        !phone_read(storage + phone_array_stride, stride) || stride != sizeof(uint64_t) ||
+        !phone_read(storage + phone_array_class, klass) || !klass ||
         !phone_read(klass + 0x18u, kind) || kind != phone_class_wrapper ||
         count > length || length > room || room > phone_grid_max_items)
         return;
@@ -9515,7 +9518,7 @@ bool read_phone_contact_vm_list(uint64_t object, uint64_t field_offset, PhoneCon
            phone_read(list.storage + phone_array_length, length) &&
            phone_read(list.storage + phone_array_room, list.room) &&
            list.count <= length && length <= list.room && list.room <= contacts_max_rows &&
-           phone_read(list.storage + 0x20u, list.wrapper_class) && list.wrapper_class &&
+           phone_read(list.storage + phone_array_class, list.wrapper_class) && list.wrapper_class &&
            phone_read(list.wrapper_class + 0x6Cu, wrapper_flags) &&
            (wrapper_flags & 0x405Cu) == 0u;
 }
@@ -9587,9 +9590,8 @@ bool store_phone_reference(const GameUiGame& game, uint64_t field, uint64_t valu
     // Ordinary VM reference store and old-to-young card mark.
     if (!phone_write(field, value))
         return false;
-    if (value >= young && value - young < 0x200000u &&
-        field >= old && field - old < 0x1000000u)
-        return phone_write(cards + ((field - old) >> 9u), uint8_t{1});
+    script_heap::mark_card(field, value, old, young,
+                           reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(cards)));
     return true;
 }
 

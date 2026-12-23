@@ -45,6 +45,10 @@ namespace script_heap {
 
 // What the game's write barrier takes as the heap, from its base.
 inline constexpr uint64_t span = 0x1000000ull;
+// The young part, from its own base: [young, young + young_last].
+inline constexpr uint64_t young_last = 0x1FFFFFull;
+// One card byte covers this many bytes of heap (as a shift).
+inline constexpr unsigned card_shift = 9u;
 inline constexpr std::size_t heap_count = 3u;
 // Old objects sit in blocks of this size; a block starts with a header.
 inline constexpr uint64_t block_size = 0x4000ull;
@@ -68,6 +72,9 @@ inline constexpr std::size_t heap_young_begin = 0x48u;
 inline constexpr std::size_t heap_young_end = 0x50u;
 inline constexpr std::size_t heap_index = 0x3988u;
 
+// Any object starts with its class; a class holds its type id.
+inline constexpr std::size_t class_type_id = 0x10u;
+
 // Array: class (always the array type), length, capacity, element size,
 // flags, element class, then the elements.
 inline constexpr std::size_t array_length = 0x08u;
@@ -75,6 +82,11 @@ inline constexpr std::size_t array_capacity = 0x0Cu;
 inline constexpr std::size_t array_element_size = 0x10u;
 inline constexpr std::size_t array_element_class = 0x20u;
 inline constexpr std::size_t array_elements = 0x28u;
+
+// List: class, items array, size, version.
+inline constexpr std::size_t list_items = 0x08u;
+inline constexpr std::size_t list_size = 0x10u;    // u32
+inline constexpr std::size_t list_version = 0x14u; // u32
 
 // No address a caller reads or writes is zero: each one was found inside
 // the script heap. GCC and Clang are told so, with a trap for zero: a
@@ -109,6 +121,17 @@ void store(uint64_t address, T value) noexcept
 inline uint64_t address_of(const void* object) noexcept
 {
     return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(object));
+}
+
+// The game's write barrier, for after `value` was stored in the field `slot`:
+// a young object stored in the heap marks the card of the field it went in, or
+// the next young collection would not see it. `heap` and `young` are where the
+// heap and its young part start.
+inline void mark_card(uint64_t slot, uint64_t value, uint64_t heap, uint64_t young,
+                      uint8_t* cards) noexcept
+{
+    if (value >= young && value - young <= young_last && slot >= heap && slot - heap < span)
+        cards[(slot - heap) >> card_shift] = 1u;
 }
 
 // The part of the script heap that one call reads: [base, end).

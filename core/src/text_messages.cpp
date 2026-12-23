@@ -384,6 +384,14 @@ void list_thunk(void* user)
     read.ok = true;
 }
 
+// Stores `value` into the heap field `slot` in one aligned 8-byte store, then
+// does the game's write barrier.
+void store_reference(const TextMessagesGame& game, uint64_t slot, uint64_t value) noexcept
+{
+    *reinterpret_cast<volatile uint64_t*>(static_cast<uintptr_t>(slot)) = value;
+    sh::mark_card(slot, value, *game.heap_base, *game.young_base, *game.card_table);
+}
+
 struct Write {
     const TextMessagesGame* game = nullptr;
     Heap heap{};
@@ -424,8 +432,7 @@ void write_thunk(void* user)
         load<uint64_t>(array + sh::array_element_size) != item_bytes ||
         load<uint64_t>(array + sh::array_element_class) != found.element_class)
         return;
-    uint8_t* const cards = *game.card_table;
-    if (!cards)
+    if (!*game.card_table)
         return;
     write.array_as_expected = true;
 
@@ -441,16 +448,7 @@ void write_thunk(void* user)
     *reinterpret_cast<volatile uint64_t*>(static_cast<uintptr_t>(found.slot)) =
         shown_slot(write.message);
 
-    // One aligned 8-byte store, then the game's write barrier: a young object
-    // stored into the heap marks the card of the field it went into, or the
-    // next young collection would not see it.
-    const uint64_t slot = found.list + sh::list_items;
-    *reinterpret_cast<volatile uint64_t*>(static_cast<uintptr_t>(slot)) = array;
-    const uint64_t base = *game.heap_base;
-    const uint64_t young = *game.young_base;
-    if (array >= young && array - young <= sh::young_last && slot >= base &&
-        slot - base < sh::span)
-        cards[(slot - base) >> sh::card_shift] = 1u;
+    store_reference(game, found.list + sh::list_items, array);
     store<uint32_t>(found.list + sh::list_size, length);
 }
 
@@ -1114,19 +1112,6 @@ Lookup find_start(TextMessagesNative& native, const Thread& thread, Heap& heap,
     heap = at.heap;
     out = found;
     return Lookup::found;
-}
-
-// Stores `value` into the heap field `slot`, then the game's write barrier: a
-// young object stored into the heap marks the card of the field it went into.
-void store_reference(const TextMessagesGame& game, uint64_t slot, uint64_t value) noexcept
-{
-    *reinterpret_cast<volatile uint64_t*>(static_cast<uintptr_t>(slot)) = value;
-    const uint64_t base = *game.heap_base;
-    const uint64_t young = *game.young_base;
-    uint8_t* const cards = *game.card_table;
-    if (value >= young && value - young <= sh::young_last && slot >= base &&
-        slot - base < sh::span)
-        cards[(slot - base) >> sh::card_shift] = 1u;
 }
 
 // What a start makes, in the order it makes it: each is tied into what came

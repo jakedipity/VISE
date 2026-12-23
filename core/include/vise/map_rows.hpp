@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vise/script_heap.hpp>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -42,13 +44,13 @@ inline constexpr uint32_t kMapSubHeadingTemplate = 0xA9317F68u;
 inline constexpr uint32_t kMapVmArrayType = 0xE4BF15E8u;
 inline constexpr uint64_t kMapVmArrayRefTag = 0x100000008ull;
 inline constexpr uint64_t kMapVmFields = 8u;
-inline constexpr uint64_t kMapVmArrayLength = 8u;
-inline constexpr uint64_t kMapVmArrayRefTagOffset = 0x10u;
-inline constexpr uint64_t kMapVmArrayClass = 0x20u;
-inline constexpr uint64_t kMapVmArrayElements = 0x28u;
-inline constexpr uint64_t kMapVmListStorage = 8u;
-inline constexpr uint64_t kMapVmListCount = 0x10u;
-inline constexpr uint64_t kMapVmListChanges = 0x14u;
+inline constexpr uint64_t kMapVmArrayLength = script_heap::array_length;
+inline constexpr uint64_t kMapVmArrayRefTagOffset = script_heap::array_element_size;
+inline constexpr uint64_t kMapVmArrayClass = script_heap::array_element_class;
+inline constexpr uint64_t kMapVmArrayElements = script_heap::array_elements;
+inline constexpr uint64_t kMapVmListStorage = script_heap::list_items;
+inline constexpr uint64_t kMapVmListCount = script_heap::list_size;
+inline constexpr uint64_t kMapVmListChanges = script_heap::list_version;
 
 inline constexpr uint64_t kMapSourceHeading = kMapVmFields + 0x10u;
 inline constexpr uint64_t kMapSourceRows = kMapVmFields + 0x18u;
