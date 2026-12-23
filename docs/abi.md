@@ -2,7 +2,7 @@
 
 The public interface is `sdk/include/vise.h`. `vise.hpp` is a header-only C++20 wrapper over the same types. Nothing in the wrapper crosses a DLL boundary as a C++ object: no STL containers, no exceptions, no vtables of our own.
 
-Current version: **1.10** (`VISE_ABI_MAJOR = 1`, `VISE_ABI_MINOR = 10`). ABI 1.10 is strictly append-only and remains backward compatible with compiled ABI 1.0–1.9 plugins. The CMake SDK package version follows the project release. See the [offline release checklist](offline-release-checklist.md) for the package and export checks, and [Natives & Interface Invocation (ABI 1.1)](natives-abi-1.1.md) for the full native dispatch contract.
+Current version: **1.11** (`VISE_ABI_MAJOR = 1`, `VISE_ABI_MINOR = 11`). ABI 1.11 is strictly append-only and remains backward compatible with compiled ABI 1.0–1.10 plugins. The CMake SDK package version follows the project release. See the [offline release checklist](offline-release-checklist.md) for the package and export checks, and [Natives & Interface Invocation (ABI 1.1)](natives-abi-1.1.md) for the full native dispatch contract.
 
 ## Game UI bridge
 
@@ -110,6 +110,10 @@ ABI 1.10 appends hardware linear gradients, clip rects, and RGBA canvas/sprite h
 - `draw_rect_gradient(ctx, x, y, w, h, r0, g0, b0, a0, r1, g1, b1, a1, direction)` draws a GPU-interpolated 2-stop linear gradient rectangle (`VISE_GRADIENT_HORIZONTAL = 0` left-to-right, `VISE_GRADIENT_VERTICAL = 1` top-to-bottom). Non-finite coordinates or non-positive width/height draw nothing.
 - `push_clip_rect(ctx, x, y, w, h)` / `pop_clip_rect(ctx)` push and pop scissor clip rectangles on the active HUD draw list.
 - `create_canvas(ctx, width, height)` / `update_canvas(ctx, canvas_id, rgba, byte_len, stride_bytes)` / `draw_canvas(ctx, canvas_id, x, y, w, h, r, g, b, a)` / `destroy_canvas(ctx, canvas_id)` manage RGBA8 overlay textures so plugins can draw custom icons, button glyphs, and sprites directly in `vise_hud_fn` callbacks without ImGui or DX12 dependencies.
+
+ABI 1.11 appends one function directly after `read_log` on `vise_host_api_v1` (`"script_arrays"` capability, inside the game only):
+
+- `replace_script_array(ctx, variable, items, count)` — lets a [hook](hooks.md) on a native that answers with a script array change how long the answer is. The game makes a new array of `count` 4-byte items (4096 at most) in place of the one in the script's `variable`, and frees it like any other. Works on the game's script thread, also inside a detour.
 
 Arguments and return values cross `invoke_native` and `invoke_interface` through the fixed-capacity, allocation-free `vise_native_ctx_v1` struct (`size`, `arg_count` up to `VISE_NATIVE_MAX_ARGS = 16`, `return_count` up to `VISE_NATIVE_MAX_RETURNS = 4`, `flags = 0`, `args[16]`, `returns[4]`). Each 64-bit slot matches an 8-byte RAGE script stack cell (16-byte entity handles and 3D vectors span 2 consecutive slots). Plugins must check `query_capability("natives")` before calling native APIs and may call `invoke_native` / `invoke_interface` only on the active script thread (`VISE_ERR_UNAVAILABLE` during init, overlay UI dispatch, and shutdown). See [docs/natives-abi-1.1.md](natives-abi-1.1.md) for slot encoding rules and error codes.
 

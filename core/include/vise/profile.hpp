@@ -115,7 +115,8 @@ struct TextLabelsHook {
 // that make a heap the current one and give it back (`enter_heap`,
 // `leave_heap`), that take and give back the current heap's lock (`lock_heap`,
 // `unlock_heap`) and that make a new array or object (`new_array`,
-// `new_object`). Given only as code
+// `new_object`). host->replace_script_array uses the script heap and its
+// functions too. Given only as code
 // patterns: `locate` (see vise/code_locator.hpp) needs a step named after each
 // field, and VISE fills the fields in from the running game.
 struct TextMessagesHook {

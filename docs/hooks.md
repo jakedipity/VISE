@@ -68,6 +68,8 @@ In C, fill a `vise_hook_desc_v1` (`size`, `target_rva`, `detour`, and optionally
 
 Because a game thread may still be inside a detour at any time, VISE never unloads a plugin module that has registered a hook, even once the plugin is stopped. Hot reload still works: the new copy loads beside the old one.
 
+Many natives answer with a script array. A detour can change its items but not how many there are: [`replace_script_array`](abi.md) (ABI 1.11) puts an array of another length in its place.
+
 ## Which functions can be hooked
 
 VISE overwrites the first five bytes of the function with a jump and moves the instructions under it to a *trampoline*, which `original` points at. It reads the instructions itself, so the plugin gives no lengths. Jumps, calls and RIP-relative operands among the moved instructions are rewritten to mean the same thing from their new place.

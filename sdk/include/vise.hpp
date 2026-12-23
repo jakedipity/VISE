@@ -551,6 +551,17 @@ public:
         return api_->read_log(api_->ctx, after_sequence, fn, user, out_last_sequence);
     }
 
+    /* ABI 1.11: VISE_ERR_NOT_SUPPORTED on hosts older than 1.11. */
+    vise_status_t replace_script_array(uint64_t *variable, const uint32_t *items,
+                                       uint32_t count) const noexcept
+    {
+        if (!has_slot(offsetof(vise_host_api_v1, replace_script_array),
+                      sizeof(api_->replace_script_array)) ||
+            !api_->replace_script_array)
+            return VISE_ERR_NOT_SUPPORTED;
+        return api_->replace_script_array(api_->ctx, variable, items, count);
+    }
+
 private:
     [[nodiscard]] bool has_slot(std::size_t offset, std::size_t slot_size) const noexcept
     {

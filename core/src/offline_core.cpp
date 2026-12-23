@@ -2048,7 +2048,7 @@ Core::Plugin::Plugin(Core& core) noexcept
            register_hud, unregister_hud, register_key, unregister_key,
            register_pause_entry, unregister_pause_entry,
            set_pause_page_active, return_to_pause_entry,
-           register_hook, unregister_hook, read_log}
+           register_hook, unregister_hook, read_log, replace_script_array}
 {
     core_.plugin_objects_.fetch_add(1u, std::memory_order_acq_rel);
 }
@@ -2297,7 +2297,8 @@ vise_status_t VISE_CALL Core::Plugin::query(void* ctx, vise_str_view_t name, int
                       (plugin.core_.has_target_image() && capability == "target_image") ||
                       (plugin.core_.pause_menu_enabled() && capability == "pause_menu") ||
                       (plugin.core_.hooks_enabled() && capability == "hooks") ||
-                      (plugin.core_.log_history() != nullptr && capability == "log_read"));
+                      (plugin.core_.log_history() != nullptr && capability == "log_read") ||
+                      (plugin.core_.script_arrays_ != nullptr && capability == "script_arrays"));
     return VISE_OK;
 }
 
@@ -2749,6 +2750,22 @@ vise_status_t VISE_CALL Core::Plugin::unregister_hook(void* ctx, vise_handle_t h
     if (plugin.state_.load(std::memory_order_acquire) == State::stopped)
         return VISE_ERR_NOT_FOUND;
     return plugin.core_.remove_hook(plugin, handle);
+}
+
+vise_status_t VISE_CALL Core::Plugin::replace_script_array(void* ctx, uint64_t* variable,
+                                                           const uint32_t* items,
+                                                           uint32_t count) noexcept
+{
+    if (!ctx)
+        return VISE_ERR_INVALID_ARG;
+    auto& plugin = *static_cast<Plugin*>(ctx);
+    // A detour may call this after the plugin stopped, when the core can be gone.
+    const auto st = plugin.state_.load(std::memory_order_acquire);
+    if (st != State::starting && st != State::running)
+        return VISE_ERR_UNAVAILABLE;
+    if (!plugin.core_.script_arrays_)
+        return VISE_ERR_NOT_SUPPORTED;
+    return vise::core::replace_script_array(*plugin.core_.script_arrays_, variable, items, count);
 }
 
 } // namespace vise::offline

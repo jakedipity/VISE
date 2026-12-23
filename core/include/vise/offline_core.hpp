@@ -5,6 +5,7 @@
 #include <vise/fault_guard.hpp>
 #include <vise/fiber_scheduler.hpp>
 #include <vise/log_history.hpp>
+#include <vise/script_arrays.hpp>
 #include <vise/native_registry.hpp>
 #include <vise/perf_budget.hpp>
 
@@ -128,6 +129,11 @@ public:
     // not supported: set_log_history ignores the call then and returns false.
     bool set_log_history(const vise::core::LogHistory* history) noexcept;
     const vise::core::LogHistory* log_history() const noexcept;
+
+    // Replacing script arrays exposed via ABI 1.11 ("script_arrays" capability,
+    // host->replace_script_array). Set it before loading plugins and keep it
+    // alive until they have been shut down.
+    void set_script_arrays(vise::core::ScriptArrays* arrays) noexcept { script_arrays_ = arrays; }
 
     // Menu/UI input capture state exposed via ABI 1.2 (host->is_menu_open).
     void set_menu_open(bool open) noexcept;
@@ -270,6 +276,8 @@ public:
         static vise_status_t VISE_CALL unregister_hook(void*, vise_handle_t) noexcept;
         static vise_status_t VISE_CALL read_log(void*, uint64_t, vise_log_line_fn, void*,
                                                 uint64_t*) noexcept;
+        static vise_status_t VISE_CALL replace_script_array(void*, uint64_t*, const uint32_t*,
+                                                            uint32_t) noexcept;
 
         Core& core_;
         const vise_host_api_v1 api_;
@@ -494,6 +502,7 @@ private:
     LogSink sink_;
     void* log_context_;
     const vise::core::NativeRegistry* native_registry_ = nullptr;
+    vise::core::ScriptArrays* script_arrays_ = nullptr;
     std::atomic<const vise::core::LogHistory*> log_history_{nullptr};
     std::atomic<std::size_t> plugin_objects_{0}; // Live Plugin objects; see set_log_history.
     std::atomic<bool> overlay_enabled_{false};

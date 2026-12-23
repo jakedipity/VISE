@@ -47,6 +47,7 @@
 #include <vise/process_scanner.hpp>
 #include <vise/profile.hpp>
 #include <vise/program_task_cache.hpp>
+#include <vise/script_arrays.hpp>
 #include <vise/script_hook_watchdog.hpp>
 #include <vise/script_memory_cache.hpp>
 #include <vise/script_task_tokens.hpp>
@@ -1723,6 +1724,24 @@ void log_text_messages_fault(const char* step,
         } else {
             log_runtime_info(std::string(vise::core::text_message_add_native_name) + ": game " +
                              step + " did not return the array or object asked for; it is off until the game restarts");
+        }
+    } catch (...) {
+    }
+}
+
+// host->replace_script_array turns itself off the same way; this says where.
+void log_script_arrays_fault(const char* step,
+                             const void* target,
+                             const vise::core::FaultReport& report) noexcept
+{
+    try {
+        if (report.faulted) {
+            log_runtime_fault(std::string("replace_script_array: ") + step +
+                                  " faulted; it is off until the game restarts",
+                              target, report);
+        } else {
+            log_runtime_info(std::string("replace_script_array: game ") + step +
+                             " did not return the array asked for; it is off until the game restarts");
         }
     } catch (...) {
     }
@@ -7884,6 +7903,9 @@ private:
             vise::core::TextLabelsNative text_labels_state{
                 config.text_label_max_overrides, config.text_label_store_kib};
             vise::core::TextMessagesNative text_messages_state{};
+            // Process lifetime, not this worker's: a hook can still be inside
+            // replace_script_array when the worker stops, and a fault stays latched.
+            static vise::core::ScriptArrays script_arrays_state{};
             vise::core::OutfitCollectionsNative outfit_collections_state{};
             vise::core::ModelOutfitsNative model_outfits_state{};
             vise::core::OutfitItemsNative outfit_items_state{};
@@ -9678,6 +9700,15 @@ private:
                                   match->identity.coff_timestamp, matched_profile->build);
             // This core runs inside the game it matched, so plugins may hook it.
             core.set_hooks_enabled(true);
+            // Those hooks can change how long an array a native answers with is,
+            // when offer_text_messages found the script heap's functions.
+            if (text_messages_state.game.new_array != nullptr) {
+                script_arrays_state.game = text_messages_state.game;
+                script_arrays_state.thread_ready = &has_valid_title_thread_tls;
+                script_arrays_state.readable_from = &readable_run_from;
+                script_arrays_state.on_fault = &log_script_arrays_fault;
+                core.set_script_arrays(&script_arrays_state);
+            }
             core.set_menu_open(g_external_menu_open.load(std::memory_order_acquire));
             struct ActiveCoreGuard {
                 explicit ActiveCoreGuard(vise::offline::Core* ptr) noexcept

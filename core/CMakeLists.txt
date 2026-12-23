@@ -61,6 +61,7 @@ add_library(vise_offline_core STATIC
     src/subtitle.cpp
     src/social_feed.cpp
     src/text_labels.cpp
+    src/script_arrays.cpp
     src/text_messages.cpp
     src/phone_comms.cpp
     src/thread_suspend.cpp

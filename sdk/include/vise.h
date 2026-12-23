@@ -17,7 +17,7 @@ extern "C" {
 #endif
 
 #define VISE_ABI_MAJOR 1
-#define VISE_ABI_MINOR 10
+#define VISE_ABI_MINOR 11
 
 #if defined(_WIN32)
 #  define VISE_CALL __cdecl
@@ -618,6 +618,31 @@ typedef struct vise_host_api_v1 {
         vise_log_line_fn fn,
         void *user,
         uint64_t *out_last_sequence);
+
+    /* --- Appended in ABI 1.11 --- */
+
+    /* For a detour on a native that answers with a script array of 4-byte
+     * items: put a new array of count items (4096 at most) in its place
+     * ("script_arrays" capability). variable is where the native stored its
+     * array, as the script passed it. The game makes the new array and frees
+     * it like any other. Call on the game's script thread, also inside a detour.
+     *
+     * VISE_ERR_INVALID_ARG: also when items are in a script array of the
+     * game's, which can move while the new one is made: copy them first.
+     * VISE_ERR_NOT_FOUND: variable holds no such array.
+     * VISE_ERR_NOT_SUPPORTED: no capability, or variable is a field of a
+     * script object, which can move while the array is made.
+     * VISE_ERR_OUT_OF_MEMORY: the game could not make the array. Nothing
+     * changed, and a later call may work.
+     * VISE_ERR_INTERNAL: a game function faulted or did not make the array
+     * asked for. The function is off from then on.
+     * VISE_ERR_UNAVAILABLE: wrong thread, the plugin has stopped, or off after
+     * a VISE_ERR_INTERNAL. */
+    vise_status_t (VISE_CALL *replace_script_array)(
+        void *ctx,
+        uint64_t *variable,
+        const uint32_t *items,
+        uint32_t count);
 } vise_host_api_v1;
 
 /* Pose FK override service (not a vise_host_api_v1 slot). The Luau plugin

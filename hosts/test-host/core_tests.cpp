@@ -2871,6 +2871,35 @@ struct HistorySink {
     }
 };
 
+// The host table's side of replace_script_array; script_arrays_tests.cpp has
+// what it does with the heap.
+bool abi_111_script_arrays()
+{
+    uint64_t variable = 0u;
+    vise::core::ScriptArrays arrays; // no game behind it
+    for (const bool offered : {false, true}) {
+        Core core;
+        if (offered)
+            core.set_script_arrays(&arrays);
+        Core::Plugin plugin(core);
+        CHECK(plugin.start(init_first) == VISE_OK);
+        const vise::Host api(first_api);
+        CHECK(api.has_capability("script_arrays") == offered);
+        CHECK(api.replace_script_array(&variable, nullptr, 0u) ==
+              (offered ? VISE_ERR_UNAVAILABLE : VISE_ERR_NOT_SUPPORTED));
+
+        // A host table from before 1.11 ends before the function.
+        vise_host_api_v1 older = *first_api;
+        older.size = offsetof(vise_host_api_v1, replace_script_array);
+        CHECK(vise::Host(&older).replace_script_array(&variable, nullptr, 0u) ==
+              VISE_ERR_NOT_SUPPORTED);
+
+        plugin.stop();
+        CHECK(api.replace_script_array(&variable, nullptr, 0u) == VISE_ERR_UNAVAILABLE);
+    }
+    return true;
+}
+
 bool abi_16_log_read()
 {
     // 1. Without a history the capability is absent and reads are refused.
@@ -3062,10 +3091,13 @@ int main(int argc, char** argv)
     if (scenario == "log_read_abi")
         return abi_16_log_read() ? 0 : 1;
 
+    if (scenario == "script_arrays_abi")
+        return abi_111_script_arrays() ? 0 : 1;
+
     std::fputs(
         "Expected registration, dispatch, lifecycle, shutdown, deferred_stop, diagnostics, "
-        "ui_overlay, natives_abi, events_abi, sdk_14, callback_drain, pause_menu_abi, or "
-        "log_read_abi\n",
+        "ui_overlay, natives_abi, events_abi, sdk_14, callback_drain, pause_menu_abi, "
+        "log_read_abi, or script_arrays_abi\n",
         stderr);
     return 2;
 }

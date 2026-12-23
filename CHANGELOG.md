@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Longer lists from hooked natives (SDK ABI 1.11, `replace_script_array`):** a hook on a native that answers with a script array can replace it with one of another length.
+
 ## [0.9.8] - 2026-12-23
 
 Full release notes: [`docs/releases/v0.9.8.md`](docs/releases/v0.9.8.md).

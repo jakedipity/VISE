@@ -11,7 +11,7 @@ if(BUILD_TESTING)
     target_link_libraries(vise_offline_core_tests PRIVATE vise::offline_core)
     vise_offline_warnings(vise_offline_core_tests)
 
-    foreach(scenario IN ITEMS registration dispatch lifecycle shutdown deferred_stop diagnostics ui_overlay natives_abi events_abi sdk_14 callback_drain pause_menu_abi log_read_abi)
+    foreach(scenario IN ITEMS registration dispatch lifecycle shutdown deferred_stop diagnostics ui_overlay natives_abi events_abi sdk_14 callback_drain pause_menu_abi log_read_abi script_arrays_abi)
         add_test(NAME vise.offline.core.${scenario}
                  COMMAND vise_offline_core_tests ${scenario})
         set_tests_properties(vise.offline.core.${scenario} PROPERTIES TIMEOUT 15)
@@ -249,6 +249,12 @@ if(BUILD_TESTING)
     vise_offline_warnings(vise_text_labels_tests)
     add_test(NAME vise.offline.core.text_labels COMMAND vise_text_labels_tests)
     set_tests_properties(vise.offline.core.text_labels PROPERTIES TIMEOUT 15)
+
+    add_executable(vise_script_arrays_tests script_arrays_tests.cpp)
+    target_link_libraries(vise_script_arrays_tests PRIVATE vise::offline_core)
+    vise_offline_warnings(vise_script_arrays_tests)
+    add_test(NAME vise.offline.core.script_arrays COMMAND vise_script_arrays_tests)
+    set_tests_properties(vise.offline.core.script_arrays PROPERTIES TIMEOUT 15)
 
     add_executable(vise_text_messages_tests text_messages_tests.cpp)
     target_link_libraries(vise_text_messages_tests PRIVATE vise::offline_core)
