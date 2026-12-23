@@ -206,13 +206,8 @@ bool note_save_holder(Scan& scan, uint64_t at, uint64_t array_type)
     if (load<int32_t>(at + sv::owner_version) != scan.version)
         return true;
     const uint64_t slots = load<uint64_t>(at + sv::owner_slots);
-    if ((slots & 7u) != 0u || !heap.holds(slots, sh::array_elements) ||
-        load<uint64_t>(slots) != array_type ||
-        load<uint64_t>(slots + sh::array_element_size) != sv::slot_size)
-        return true;
-    const uint32_t length = load<uint32_t>(slots + sh::array_length);
-    if (length != scan.save_slots || load<uint32_t>(slots + sh::array_capacity) < length ||
-        !heap.holds(slots, sh::array_elements + uint64_t{length} * sv::slot_size))
+    if (!array_at(heap, array_type, slots, sv::slot_size) ||
+        load<uint32_t>(slots + sh::array_length) != scan.save_slots)
         return true;
     if (scan.holder_count == scan.holders.size())
         return false;
@@ -339,15 +334,10 @@ void list_thunk(void* user)
     found.size = load<uint32_t>(found.list + sh::list_size);
 
     const uint64_t items = found.items;
-    if ((items & 7u) != 0u || !heap.holds(items, sh::array_elements) ||
-        load<uint64_t>(items) != address_of(read.game->array_type) ||
-        load<uint64_t>(items + sh::array_element_size) != item_bytes)
-        return;
-    const uint32_t length = load<uint32_t>(items + sh::array_length);
-    const uint32_t capacity = load<uint32_t>(items + sh::array_capacity);
-    if (length > capacity || capacity > text_message_max_list ||
-        !heap.holds(items, sh::array_elements + uint64_t{capacity} * item_bytes) ||
-        found.size > length || found.size >= text_message_max_list)
+    if (!array_at(heap, address_of(read.game->array_type), items, item_bytes) ||
+        load<uint32_t>(items + sh::array_capacity) > text_message_max_list ||
+        found.size > load<uint32_t>(items + sh::array_length) ||
+        found.size >= text_message_max_list)
         return;
     found.element_class = load<uint64_t>(items + sh::array_element_class);
     for (uint32_t i = 0; i < found.size; ++i) {
@@ -424,13 +414,8 @@ void write_thunk(void* user)
     const Found& found = write.found;
     const uint64_t array = write.array;
     const uint32_t length = found.size + 1u;
-    if ((array & 7u) != 0u || array == found.items ||
-        !write.heap.holds(array, sh::array_elements + uint64_t{length} * item_bytes) ||
-        load<uint64_t>(array) != address_of(game.array_type) ||
-        load<uint32_t>(array + sh::array_length) != length ||
-        load<uint32_t>(array + sh::array_capacity) < length ||
-        load<uint64_t>(array + sh::array_element_size) != item_bytes ||
-        load<uint64_t>(array + sh::array_element_class) != found.element_class)
+    if (array == found.items || !made_array(address_of(game.array_type), write.heap, array, length,
+                                            item_bytes, found.element_class))
         return;
     if (!*game.card_table)
         return;
