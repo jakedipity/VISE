@@ -77,6 +77,7 @@
 #include <vise/fault_guard.hpp>
 #include <vise/native_registry.hpp>
 #include <vise/profile.hpp>
+#include <vise/script_heap.hpp>
 
 #include <atomic>
 #include <cstddef>
@@ -89,48 +90,16 @@ inline constexpr uint64_t text_message_add_native_hash = 0x5649534554584D31ull; 
 inline constexpr const char* text_message_add_native_name = "VISE::_ADD_TEXT_MESSAGE";
 inline constexpr uint32_t text_message_add_native_args = 1u;
 
-// The game's script heap and the objects in it, as the game lays them out.
+// More of the script heap's layout (see script_heap.hpp).
 namespace script_heap {
 
-// What the game's write barrier takes as the heap, from its base.
-inline constexpr uint64_t span = 0x1000000ull;
 // The young part, from its own base: [young, young + young_last].
 inline constexpr uint64_t young_last = 0x1FFFFFull;
 // One card byte covers this many bytes of heap (as a shift).
 inline constexpr unsigned card_shift = 9u;
-inline constexpr std::size_t heap_count = 3u;
-// Old objects sit in blocks of this size; a block starts with a header.
-inline constexpr uint64_t block_size = 0x4000ull;
-// Block header: the heap that owns the block, plus block_owner_bias.
-inline constexpr std::size_t block_owner = 0x18u;
-inline constexpr uint64_t block_owner_bias = 0x100ull;
-// An object too big for a block has a header of its own in front of it. The
-// 8 bytes before the object say how far back the header starts; the header
-// holds the object's size (the low three bits are flags), the large-object
-// space of the heap that owns it (a part of the heap object) and that
-// distance again.
-inline constexpr uint64_t large_header = 0x28ull; // the shortest such header
-inline constexpr uint64_t large_header_max = 0x100ull;
-inline constexpr std::size_t large_back = 8u;
-inline constexpr std::size_t large_size = 0x08u;
-inline constexpr std::size_t large_owner = 0x10u;
-inline constexpr std::size_t large_distance = 0x20u;
-inline constexpr uint64_t large_owner_bias = 0x10D8ull;
-// Heap object: where its young objects go, and its own index.
-inline constexpr std::size_t heap_young_begin = 0x48u;
-inline constexpr std::size_t heap_young_end = 0x50u;
-inline constexpr std::size_t heap_index = 0x3988u;
 
 // Any object starts with its class; a class holds its type id.
 inline constexpr std::size_t class_type_id = 0x10u;
-
-// Array: class (always the array type), length, capacity, element size,
-// flags, element class, then the elements.
-inline constexpr std::size_t array_length = 0x08u;
-inline constexpr std::size_t array_capacity = 0x0Cu;
-inline constexpr std::size_t array_element_size = 0x10u;
-inline constexpr std::size_t array_element_class = 0x20u;
-inline constexpr std::size_t array_elements = 0x28u;
 
 // List: class, items array, size, version.
 inline constexpr std::size_t list_items = 0x08u;
@@ -275,30 +244,14 @@ inline constexpr uint32_t max_participants = 8u;
 
 // The game functions and data the native uses, at their addresses in the
 // running game (or fakes, in tests).
-struct TextMessagesGame {
+struct TextMessagesGame : ScriptHeapGame {
     // Holds the engine's text message tables; null while none are loaded.
     void* const* tables = nullptr;
-    // What every script array starts with (the array type).
-    const void* array_type = nullptr;
-    const uint64_t* heap_base = nullptr;
     const uint64_t* young_base = nullptr;
     uint8_t* const* card_table = nullptr;
-    // script_heap::heap_count heap objects.
-    void* const* heaps = nullptr;
-    // Makes `heap` the calling thread's current heap; what was current goes
-    // into `scope` (8 bytes) for leave_heap.
-    void* (*enter_heap)(void* scope, int32_t heap) = nullptr;
-    void (*leave_heap)(void* scope) = nullptr;
-    // A new array in the current heap; capacity 0 means "as long as length".
-    void* (*new_array)(uint32_t length, uint32_t capacity, void* element_class) = nullptr;
     // A new object of `object_class` in the current heap, put in `*out` (with
     // the write barrier when `out` is in the heap).
     void (*new_object)(void* out, void* object_class) = nullptr;
-    // Take and give back the current heap's lock for the calling thread. The
-    // collector waits for it, so nothing in that heap moves while it is held
-    // (but for the collection new_array may run itself).
-    void (*lock_heap)() = nullptr;
-    void (*unlock_heap)() = nullptr;
 };
 
 // Fills `out` from a successful locate_code() run of

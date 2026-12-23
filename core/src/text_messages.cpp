@@ -16,58 +16,22 @@ namespace sv = text_message_save;
 namespace st = text_message_state;
 namespace tp = text_message_phones;
 
+using sh::address_of;
+using sh::array_at;
+using sh::Heap;
+using sh::HeapCall;
+using sh::load;
+using sh::made_array;
+using sh::object_at;
+using sh::owner_of;
+using sh::store;
+
 constexpr uint64_t list_bytes = 0x20u;
 constexpr uint64_t item_bytes = 4u;
 // Element classes of 24-byte arrays told apart in one search of the heap.
 constexpr std::size_t max_entry_classes = 512u;
 // Objects that look like the holder of the saved slots, in one search.
 constexpr std::size_t max_save_holders = 16u;
-
-// No address the native reads or writes is zero: each one was found inside
-// the script heap. GCC and Clang are told so, with a trap for zero: a
-// sanitizer puts a null check in front of memcpy, and the path that check
-// leaves, with the address zero, makes GCC warn about a copy to address zero
-// (-Wstringop-overflow). A trap ends that path without a value, so no zero
-// flows on into later addresses either. The game's build (MSVC) copies as it
-// always did: a bad address faults there and the guard turns the native off.
-inline void* heap_address(uint64_t address) noexcept
-{
-#if defined(__GNUC__)
-    if (address == 0u)
-        __builtin_trap();
-#endif
-    return reinterpret_cast<void*>(static_cast<uintptr_t>(address));
-}
-
-template <class T>
-T load(uint64_t address) noexcept
-{
-    T value;
-    std::memcpy(&value, heap_address(address), sizeof(value));
-    return value;
-}
-
-template <class T>
-void store(uint64_t address, T value) noexcept
-{
-    std::memcpy(heap_address(address), &value, sizeof(value));
-}
-
-uint64_t address_of(const void* object) noexcept
-{
-    return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(object));
-}
-
-// The part of the script heap that one call reads: [base, end).
-struct Heap {
-    uint64_t base = 0u;
-    uint64_t end = 0u;
-
-    bool holds(uint64_t address, uint64_t bytes) const noexcept
-    {
-        return address >= base && address <= end && bytes <= end - address;
-    }
-};
 
 // A thread as the engine's tables describe it: its hash, the version of the
 // data, how many slots a save has and which of them are the thread's, and
@@ -335,55 +299,6 @@ struct Found {
     bool has_message = false;
 };
 
-// The heap that owns `object`, which is `bytes` long: the one whose young
-// part it is in, the one whose large-object space the header in front of it
-// names (an object too big for a block), or the owner in the header of its
-// block. -1 when that is none of the game's heaps.
-int32_t owner_of(const TextMessagesGame& game, const Heap& heap, uint64_t object, uint64_t bytes)
-{
-    std::array<uint64_t, sh::heap_count> heaps{};
-    for (std::size_t i = 0; i < heaps.size(); ++i) {
-        heaps[i] = address_of(game.heaps[i]);
-        if (heaps[i] == 0u)
-            return -1;
-    }
-    const auto checked = [&](std::size_t i) {
-        return load<uint32_t>(heaps[i] + sh::heap_index) == i ? static_cast<int32_t>(i) : -1;
-    };
-    for (std::size_t i = 0; i < heaps.size(); ++i) {
-        if (object >= load<uint64_t>(heaps[i] + sh::heap_young_begin) &&
-            object < load<uint64_t>(heaps[i] + sh::heap_young_end))
-            return checked(i);
-    }
-    // Too big for a block: the 8 bytes before it say where its header starts,
-    // and the header has its size and its heap's large-object space. Nothing
-    // in a block looks like that by chance.
-    if (object >= sh::large_back && heap.holds(object - sh::large_back, sh::large_back)) {
-        const uint64_t back = load<uint64_t>(object - sh::large_back);
-        if (back >= sh::large_header && back <= sh::large_header_max && (back & 7u) == 0u &&
-            object >= back && heap.holds(object - back, back) &&
-            load<uint64_t>(object - back + sh::large_distance) == back &&
-            (load<uint64_t>(object - back + sh::large_size) & ~uint64_t{7u}) ==
-                ((bytes + 7u) & ~uint64_t{7u})) {
-            const uint64_t space = load<uint64_t>(object - back + sh::large_owner);
-            for (std::size_t i = 0; i < heaps.size(); ++i) {
-                if (space == heaps[i] + sh::large_owner_bias)
-                    return checked(i);
-            }
-            return -1;
-        }
-    }
-    const uint64_t block = object & ~(sh::block_size - 1u);
-    if (!heap.holds(block, sh::block_owner + sizeof(uint64_t)))
-        return -1;
-    const uint64_t owner = load<uint64_t>(block + sh::block_owner) - sh::block_owner_bias;
-    for (std::size_t i = 0; i < heaps.size(); ++i) {
-        if (heaps[i] == owner)
-            return checked(i);
-    }
-    return -1;
-}
-
 struct ListRead {
     const TextMessagesGame* game = nullptr;
     Heap heap{};
@@ -469,44 +384,6 @@ void list_thunk(void* user)
     read.ok = true;
 }
 
-struct HeapCall {
-    const TextMessagesGame* game = nullptr;
-    // What enter_heap saves and leave_heap puts back; the game uses 8 bytes.
-    alignas(8) std::array<int32_t, 4> scope{};
-    int32_t heap = 0;
-    uint32_t length = 0u;
-    void* element_class = nullptr;
-    void* array = nullptr;
-};
-
-void enter_thunk(void* user)
-{
-    auto& call = *static_cast<HeapCall*>(user);
-    call.game->enter_heap(call.scope.data(), call.heap);
-}
-
-void new_array_thunk(void* user)
-{
-    auto& call = *static_cast<HeapCall*>(user);
-    call.array = call.game->new_array(call.length, 0u, call.element_class);
-}
-
-void leave_thunk(void* user)
-{
-    auto& call = *static_cast<HeapCall*>(user);
-    call.game->leave_heap(call.scope.data());
-}
-
-void lock_thunk(void* user)
-{
-    static_cast<HeapCall*>(user)->game->lock_heap();
-}
-
-void unlock_thunk(void* user)
-{
-    static_cast<HeapCall*>(user)->game->unlock_heap();
-}
-
 struct Write {
     const TextMessagesGame* game = nullptr;
     Heap heap{};
@@ -583,6 +460,19 @@ void disable(TextMessagesNative& native, const char* step, const void* target,
     native.disabled.store(true, std::memory_order_release);
     if (native.on_fault)
         native.on_fault(step, target, report);
+}
+
+// Runs `body` in the heap `call` names, with its lock held. A fault in one of
+// the game's functions turns the native off.
+template <class Body>
+vise_status_t in_heap(TextMessagesNative& native, HeapCall& call, Body&& body) noexcept
+{
+    return sh::in_heap(
+        call,
+        [&native](const char* step, const void* target, const FaultReport& report) noexcept {
+            disable(native, step, target, report);
+        },
+        body);
 }
 
 // `absent`: everything is as expected but the thread has no list.
@@ -713,45 +603,6 @@ Lookup find_list(TextMessagesNative& native, const Thread& thread, uint32_t mess
     return Lookup::found;
 }
 
-// Makes `heap` the current heap and takes its lock for as long as `body`
-// runs, the way the game's own code does around what it makes for scripts,
-// and gives both back whatever happened in between.
-template <class Body>
-vise_status_t in_heap(TextMessagesNative& native, HeapCall& call, Body&& body) noexcept
-{
-    const TextMessagesGame& game = native.game;
-    const FaultReport entered = invoke_guarded(enter_thunk, &call);
-    if (entered.faulted) {
-        disable(native, "enter_heap", reinterpret_cast<const void*>(game.enter_heap), entered);
-        return VISE_ERR_INTERNAL;
-    }
-
-    // The heap's lock is held from here until everything has changed. The
-    // collector waits for it, so the only collections that can move anything
-    // meanwhile are those that making an array or an object runs itself.
-    vise_status_t status = VISE_OK;
-    const FaultReport locked = invoke_guarded(lock_thunk, &call);
-    if (locked.faulted) {
-        disable(native, "lock_heap", reinterpret_cast<const void*>(game.lock_heap), locked);
-        status = VISE_ERR_INTERNAL;
-    } else {
-        status = body();
-        const FaultReport unlocked = invoke_guarded(unlock_thunk, &call);
-        if (unlocked.faulted) {
-            disable(native, "unlock_heap", reinterpret_cast<const void*>(game.unlock_heap),
-                    unlocked);
-            status = VISE_ERR_INTERNAL;
-        }
-    }
-
-    const FaultReport left = invoke_guarded(leave_thunk, &call);
-    if (left.faulted) {
-        disable(native, "leave_heap", reinterpret_cast<const void*>(game.leave_heap), left);
-        status = VISE_ERR_INTERNAL;
-    }
-    return status;
-}
-
 // Makes the new array in the current heap and puts the list in it with the
 // message at its end, and the message in its saved slot. `before` is the
 // list as it was found before the heap was entered: only its length and
@@ -760,7 +611,7 @@ vise_status_t grow_list(TextMessagesNative& native, HeapCall& call, const Thread
                         uint32_t message, const Found& before, bool& added) noexcept
 {
     const TextMessagesGame& game = native.game;
-    const FaultReport made = invoke_guarded(new_array_thunk, &call);
+    const FaultReport made = invoke_guarded(sh::new_array_thunk, &call);
     if (made.faulted) {
         disable(native, "new_array", reinterpret_cast<const void*>(game.new_array), made);
         return VISE_ERR_INTERNAL;
@@ -869,24 +720,6 @@ bool same_start(const StartFound& a, const StartFound& b) noexcept
            a.head_class == b.head_class && a.hash_list_class == b.hash_list_class &&
            a.hash_items_class == b.hash_items_class && a.order_class == b.order_class &&
            a.phones_class == b.phones_class && a.phone_entries_class == b.phone_entries_class;
-}
-
-// An object of `bytes` in the heap, aligned like every object.
-bool object_at(const Heap& heap, uint64_t object, uint64_t bytes)
-{
-    return object != 0u && (object & 7u) == 0u && heap.holds(object, bytes);
-}
-
-// An array in the heap whose elements are `element_size` bytes, all of it.
-bool array_at(const Heap& heap, uint64_t array_type, uint64_t array, uint64_t element_size)
-{
-    if (!object_at(heap, array, sh::array_elements) || load<uint64_t>(array) != array_type ||
-        load<uint64_t>(array + sh::array_element_size) != element_size)
-        return false;
-    const uint32_t length = load<uint32_t>(array + sh::array_length);
-    const uint32_t capacity = load<uint32_t>(array + sh::array_capacity);
-    return length <= capacity &&
-           heap.holds(array, sh::array_elements + uint64_t{capacity} * element_size);
 }
 
 // Reads a dictionary keyed by thread and checks that it can take one more
@@ -1336,17 +1169,6 @@ void make_thunk(void* user)
 bool made_object(const Heap& heap, uint64_t object, uint64_t bytes, uint64_t object_class)
 {
     return object_at(heap, object, bytes) && load<uint64_t>(object) == object_class;
-}
-
-// An array the game just made: in the heap, `length` long, of the element
-// class asked for.
-bool made_array(uint64_t array_type, const Heap& heap, uint64_t array, uint32_t length,
-                uint64_t element_size, uint64_t element_class)
-{
-    return array_at(heap, array_type, array, element_size) &&
-           load<uint32_t>(array + sh::array_length) == length &&
-           heap.holds(array, sh::array_elements + uint64_t{length} * element_size) &&
-           load<uint64_t>(array + sh::array_element_class) == element_class;
 }
 
 struct Link {
