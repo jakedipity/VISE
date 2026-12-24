@@ -1607,6 +1607,9 @@ bool abi_13_events()
         CHECK(api1.subscribe_event("*", collect_cb, &c1_wild, &h1_wild) == VISE_OK);
         CHECK(api2.subscribe_event("mod:ping", collect_cb, &c2_exact, &h2_exact) == VISE_OK);
         CHECK(core.event_subscription_count() == 3u);
+        CHECK(core.has_event_subscription("mod:ping"));
+        CHECK(!core.has_event_subscription("mod:other")); // only "*" would get it
+        CHECK(!core.has_event_subscription("*"));
 
         // Wrong owner cannot unsubscribe; tick handle cannot be unsubscribed as event.
         CHECK(api2.unsubscribe_event(h1_exact) == VISE_ERR_NOT_FOUND);
@@ -1688,6 +1691,7 @@ bool abi_13_events()
         first.stop();
         second.stop();
         CHECK(core.event_subscription_count() == 0u);
+        CHECK(!core.has_event_subscription("mod:ping"));
         CHECK(api1.subscribe_event("after", collect_cb, &c1_exact, &bad) == VISE_ERR_UNAVAILABLE);
         CHECK(api1.emit_event("after", "{}") == VISE_ERR_UNAVAILABLE);
     }

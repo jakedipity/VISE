@@ -66,6 +66,11 @@ ABI 1.3 appends a bidirectional host event bus directly after `target_image` on 
 - `unsubscribe_event(ctx, handle)` — removes a subscription owned by the calling plugin (`VISE_ERR_NOT_FOUND` for stale, foreign, or non-event handles).
 - `emit_event(ctx, name, payload_json, flags)` — broadcasts a named event (`"*"` rejected) with an optional UTF-8 JSON payload (`0..VISE_EVENT_MAX_PAYLOAD_BYTES` bytes, empty for `nil`/no payload). Safe from any thread, init, or overlay UI: delivers synchronously when called on the active script tick thread without `VISE_EVENT_EMIT_DEFERRED` (capped at recursion depth 8), and otherwise queues into a bounded thread-safe queue drained on the next script tick. `VISE_EVENT_EMIT_EXCLUDE_SELF` skips subscriptions owned by the emitting plugin. `vise-luau` subscribes with `"*"` and bridges incoming JSON payloads directly to `vise.events.on(...)` listeners (and forwards `vise.events.emit(...)` back to native plugins).
 
+VISE sends some events of its own:
+
+- `vise:ped_spawn`, `vise:vehicle_spawn`: see [spawn-intercept.md](spawn-intercept.md).
+- `vise:vehicle_shop`: a vehicle is at one of the game's mod shops. Sent once the garage door opens for it, and at most once a second while the shop asks for its parts, so one visit can send several, each for the vehicle asked about last. Nothing is sent when the vehicle leaves. Payload: `{"vehicle":4233198284,"shop_types":[2,11,16]}`, where `vehicle` is `joaat("<model>_base_spec")` and the shop sells the parts and kits of any of `shop_types` (indices, as in the filter of `VEHICLE::_GET_MOD_ITEMS_FOR_SLOT`). Only sent while a plugin subscribes to it by name (`"*"` gets it but doesn't turn it on) or a Luau script listens for it with `vise.events.on("vise:vehicle_shop", ...)`.
+
 ABI 1.4 appends cooperative script fibers, a public 2D overlay draw surface, and game-window keyboard events directly after `emit_event` on `vise_host_api_v1`:
 
 - `register_script(ctx, fn, user, out_handle)` / `unregister_script(ctx, handle)` / `script_wait(ctx, ms)` (`"fibers"` capability) — spawns and cancels cooperative script fibers on the script tick thread (backed by Win32 fibers on Windows and `ucontext` on Linux), with full native call access and fault isolation. `script_wait(0)` yields until the next tick; `script_wait(ms)` yields for `0..60000` ms.

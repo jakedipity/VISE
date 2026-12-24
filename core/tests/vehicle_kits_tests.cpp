@@ -615,6 +615,40 @@ void what_can_not_be_added_changes_nothing_listed()
     }
 }
 
+void a_visit_to_a_shop_is_an_event_a_second_at_most()
+{
+    const uint8_t hypercars[6] = {0x04u, 0u, 0u, 0u, 0u, 0u};
+    const uint8_t two_types[6] = {0x01u, 0u, 0u, 0u, 0u, 0x80u};
+    const uint8_t no_shop[6] = {};
+
+    VehicleShopVisits visits;
+    CHECK(visits.take(5000u).empty());
+    visits.note(emerus, no_shop);
+    visits.note(0u, hypercars);
+    CHECK(visits.take(5000u).empty());
+
+    // A shop asks for a list for each slot: one event.
+    for (int i = 0; i < 88; ++i)
+        visits.note(emerus, hypercars);
+    CHECK(visits.take(5000u) == "{\"vehicle\":4233198284,\"shop_types\":[2]}");
+    CHECK(visits.take(9000u).empty());
+
+    // Those asked for too soon after it wait, and the latest counts.
+    visits.note(emerus, hypercars);
+    CHECK(!visits.take(9000u).empty());
+    visits.note(emerus, hypercars);
+    visits.note(1u, two_types);
+    CHECK(visits.take(9999u).empty());
+    CHECK(visits.take(10000u) == "{\"vehicle\":1,\"shop_types\":[0,47]}");
+
+    // Those asked for while nobody wants the event are not sent later.
+    visits.note(emerus, hypercars);
+    CHECK(visits.take(20000u, false).empty());
+    CHECK(visits.take(20001u, true).empty());
+    visits.note(emerus, hypercars);
+    CHECK(!visits.take(20002u, true).empty());
+}
+
 } // namespace
 
 int main()
@@ -630,6 +664,7 @@ int main()
     removing_it_leaves_the_games_own();
     a_moved_kit_is_only_at_its_new_place();
     what_can_not_be_added_changes_nothing_listed();
+    a_visit_to_a_shop_is_an_event_a_second_at_most();
     if (g_failures == 0)
         std::puts("vehicle kits: ok");
     return g_failures == 0 ? 0 : 1;

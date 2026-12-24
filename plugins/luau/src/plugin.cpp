@@ -8311,6 +8311,7 @@ struct Runtime {
                 entry.second.active->tick(dt);
         }
         process_dev_evals_locked();
+        follow_vehicle_shops_locked();
         const auto tick_end = std::chrono::steady_clock::now();
         const double elapsed_us =
             std::chrono::duration<double, std::micro>(tick_end - tick_start).count();
@@ -8325,6 +8326,24 @@ struct Runtime {
             if (elapsed_ms > perf_max_ms)
                 perf_max_ms = elapsed_ms;
         }
+    }
+
+    // VISE sends this event only while a plugin subscribes to it by name. The
+    // scripts get it through the "*" subscription, like any other.
+    void follow_vehicle_shops_locked() noexcept
+    {
+        constexpr std::string_view event = "vise:vehicle_shop";
+        const bool wanted = event_bus.has_active_listener(event);
+        if (wanted == vise_handle_valid(vehicle_shop_handle))
+            return;
+        if (wanted) {
+            const auto ignore = [](void*, vise_str_view_t, vise_str_view_t) noexcept {};
+            if (host.subscribe_event(event, ignore, this, &vehicle_shop_handle) == VISE_OK)
+                return;
+        } else {
+            (void)host.unsubscribe_event(vehicle_shop_handle);
+        }
+        vehicle_shop_handle = {};
     }
 
     void dispatch_ui_locked(bool overlay_open) noexcept
@@ -9208,6 +9227,7 @@ struct Runtime {
     vise_handle_t tick_handle{};
     vise_handle_t event_handle{};
     vise_handle_t anim_event_handle{};
+    vise_handle_t vehicle_shop_handle{}; // valid while a script listens for the event
     bool shutting_down = false;
     std::chrono::steady_clock::time_point start_time = std::chrono::steady_clock::now();
     uint64_t ticks = 0;
@@ -15896,6 +15916,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     vise_handle_t tick_handle{};
     vise_handle_t event_handle{};
     vise_handle_t anim_event_handle{};
+    vise_handle_t vehicle_shop_handle{};
     std::shared_ptr<DevBridgeState> bridge;
     {
         ScopedLock lock(runtime_mutex);
@@ -15918,6 +15939,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
         tick_handle = runtime->tick_handle;
         event_handle = runtime->event_handle;
         anim_event_handle = runtime->anim_event_handle;
+        vehicle_shop_handle = runtime->vehicle_shop_handle;
     }
     if (bridge) {
         bridge->lock_state();
@@ -15945,6 +15967,8 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
         bridge->unlock_state();
     }
     const vise::Host api(host);
+    if (vise_handle_valid(vehicle_shop_handle))
+        (void)api.unsubscribe_event(vehicle_shop_handle);
     if (vise_handle_valid(anim_event_handle))
         (void)api.unsubscribe_event(anim_event_handle);
     if (vise_handle_valid(event_handle))

@@ -5450,6 +5450,11 @@ void script_tick_detour(void* script_thread)
                                     run_weapon_bridge_tick();
                                     vise::core::keep_native_store();
                                     vise::core::keep_vehicle_kits();
+                                    const std::string visit = vise::core::take_vehicle_shop_event(
+                                        g_script_bridge.core->has_event_subscription(vise::core::kVehicleShopEvent));
+                                    if (!visit.empty())
+                                        (void)g_script_bridge.core->emit_event(vise::core::kVehicleShopEvent, visit,
+                                                                               VISE_EVENT_EMIT_DEFERRED);
                                     vise::core::free_replaced_item_tables();
                                 }
                             } catch (...) {

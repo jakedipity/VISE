@@ -102,6 +102,8 @@ public:
     void set_overlay_enabled(bool enabled) noexcept;
     std::size_t ui_count() const noexcept;
     std::size_t event_subscription_count() const noexcept;
+    // Whether a plugin subscribes to exactly this event; "*" doesn't count.
+    bool has_event_subscription(std::string_view name) const noexcept;
     std::size_t script_count() const noexcept;
     std::size_t hud_count() const noexcept;
     std::size_t key_count() const noexcept;

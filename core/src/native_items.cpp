@@ -2488,6 +2488,18 @@ void set_native_text_publish(NativeTextPublish publish) noexcept
     g_text_publish.store(publish, std::memory_order_release);
 }
 
+void prepare_native_items() noexcept
+{
+    if (!ready())
+        return;
+    try {
+        std::lock_guard<std::mutex> lock(g_state->add_mu);
+        if (ensure_hook())
+            (void)ensure_text_hook();
+    } catch (...) {
+    }
+}
+
 void shutdown_native_items() noexcept
 {
     State* s = g_state;
@@ -2549,6 +2561,7 @@ namespace vise::core {
 vise_status_t register_native_items(NativeRegistry&, uintptr_t, uint32_t, NativeItemsThreadReady,
                                     NativeItemsLog) noexcept { return VISE_ERR_UNAVAILABLE; }
 void keep_native_items() noexcept {}
+void prepare_native_items() noexcept {}
 void shutdown_native_items() noexcept {}
 void set_native_text_publish(NativeTextPublish) noexcept {}
 bool native_mod_item_known(uint32_t) noexcept { return false; }

@@ -79,7 +79,7 @@ A count, shop type or text out of range is an error.
 ## Good to know
 
 - Adding a kit again replaces it, so a mod can be reloaded. Two mods must not use the same hash: the last one to add it wins.
-- A kit stays until the game restarts. Each takes one of the 256 items that all mods can add together, and another if its vehicle or first shop type changes. A mod with many kits should add them as they are needed.
+- A kit stays until the game restarts. Each takes one of the 256 items that all mods can add together, and another if its vehicle or first shop type changes. A mod with many kits should add a vehicle's once it gets to a shop: VISE sends the event `vise:vehicle_shop` then (see [abi.md](abi.md)).
 - The shop calls a kit sold out while any of its parts is locked, as it does with the game's own.
 - The price is that of the parts the car doesn't have yet, plus the fee of the kit it was copied from, $25 for nearly all.
 - The shop shows a kit as applied only while the car has every one of its parts. The game resets some slots itself when the car leaves the shop, so leave parts for these out: `0x75939B79`, `0xFDE34AD2`, `0x2A69584D`, `0x542B6530`, `0x369585AA`, `0x2C29EA96`, `0x082BEB2B`, `0x18824E6B`.

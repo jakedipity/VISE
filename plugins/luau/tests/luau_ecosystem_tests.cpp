@@ -1083,6 +1083,57 @@ bool native_to_luau_event_channel()
     return true;
 }
 
+// VISE sends this event only while a plugin subscribes to it by name.
+bool vehicle_shop_event_follows_its_listeners()
+{
+    constexpr std::string_view event = "vise:vehicle_shop";
+    Host host;
+    CHECK(host.start());
+    const auto run = [&](std::string_view source) {
+        return host.queue(source) == VISE_OK && host.core.dispatch(0.016) == VISE_OK &&
+               host.logs.reload_failures == 0u && host.logs.tick_failures == 0u;
+    };
+
+    CHECK(run(R"(vise.events.on("other", function() end))"));
+    CHECK(!host.core.has_event_subscription(event));
+
+    CHECK(run(R"(
+        local visits, token = 0, nil
+        token = vise.events.on("vise:vehicle_shop", function(visit)
+            visits += 1
+            vise.log(visits .. ":" .. visit.vehicle .. ":" .. visit.shop_types[1])
+            if visits == 2 then
+                vise.events.off(token)
+            end
+        end)
+    )"));
+    CHECK(host.core.has_event_subscription(event));
+    const std::size_t subscriptions = host.core.event_subscription_count();
+    constexpr std::string_view visit = R"({"vehicle":4233198284,"shop_types":[2,11,16]})";
+    CHECK(host.core.emit_event(event, visit) == VISE_OK);
+    CHECK(host.core.dispatch(0.016) == VISE_OK);
+    CHECK(host.logs.last_info() == "1:4233198284:2"); // not twice
+    CHECK(host.core.event_subscription_count() == subscriptions);
+    CHECK(host.core.emit_event(event, visit) == VISE_OK);
+    CHECK(host.core.dispatch(0.016) == VISE_OK);
+    CHECK(host.core.dispatch(0.016) == VISE_OK);
+    CHECK(!host.core.has_event_subscription(event)); // the script stopped listening
+
+    // It goes with the script, and is not lost in a reload that keeps listening.
+    constexpr std::string_view listener = R"(vise.events.on("vise:vehicle_shop", function() end))";
+    CHECK(run(listener));
+    CHECK(host.core.has_event_subscription(event));
+    CHECK(run(listener));
+    CHECK(host.core.has_event_subscription(event));
+    CHECK(run("vise.on_tick(function() end)"));
+    CHECK(!host.core.has_event_subscription(event));
+
+    CHECK(run(listener));
+    host.plugin.stop();
+    CHECK(host.core.event_subscription_count() == 0u);
+    return true;
+}
+
 bool storage_persistence_and_isolation()
 {
     // Rejecting a script must discard its initialization writes. The next
@@ -20067,7 +20118,10 @@ int main(int argc, char** argv)
     if (scenario == "unit")
         return unit_storage_and_input() ? 0 : 1;
     if (scenario == "events")
-        return (events_pubsub_and_hot_reload() && native_to_luau_event_channel()) ? 0 : 1;
+        return (events_pubsub_and_hot_reload() && native_to_luau_event_channel() &&
+                vehicle_shop_event_follows_its_listeners())
+                   ? 0
+                   : 1;
     if (scenario == "storage")
         return storage_persistence_and_isolation() ? 0 : 1;
     if (scenario == "input")

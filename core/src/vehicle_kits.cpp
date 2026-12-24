@@ -458,6 +458,37 @@ void remove_vehicle_kit(const VehicleKitTables& tables, const VehicleKit& kit) n
     erase<uint32_t>(tables.items + kCatalogCapacityOffset, position(tables, tables.items, kit.key));
 }
 
+void VehicleShopVisits::note(uint32_t vehicle, const uint8_t (&shops)[6]) noexcept
+{
+    uint64_t types = 0u;
+    for (uint32_t i = 0u; i < sizeof(shops); ++i)
+        types |= static_cast<uint64_t>(shops[i]) << (i * 8u);
+    if (vehicle == 0u || types == 0u)
+        return; // not a shop's
+    vehicle_ = vehicle;
+    shops_ = types;
+}
+
+std::string VehicleShopVisits::take(uint64_t now_ms, bool wanted)
+{
+    if (!wanted)
+        vehicle_ = 0u;
+    if (vehicle_ == 0u || now_ms < next_ms_)
+        return {};
+    std::string event = "{\"vehicle\":" + std::to_string(vehicle_) + ",\"shop_types\":[";
+    const char* separator = "";
+    for (uint32_t type = 0u; type < kVehicleKitMaxShopType; ++type) {
+        if ((shops_ >> type & 1u) == 0u)
+            continue;
+        event += separator + std::to_string(type);
+        separator = ",";
+    }
+    event += "]}";
+    vehicle_ = 0u;
+    next_ms_ = now_ms + 1000u;
+    return event;
+}
+
 } // namespace vise::core
 
 // ---- the live game ----------------------------------------------------------
@@ -484,9 +515,15 @@ namespace {
 // The code whose reading of the tables this file relies on.
 constexpr uintptr_t children_rva = 0x04AAC270u; // _GET_VEHICLE_CHILD_MOD_ITEMS: finds an item and lists its parts
 constexpr std::array<uint8_t, 11> children_bytes{0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x60};
+// _GET_MOD_ITEMS_FOR_SLOT's walk of a vehicle's record: (vehicle, slot, out,
+// const u8 shops[6]). Nothing else calls it, so it runs on the script thread.
+constexpr uintptr_t list_rva = 0x032ECB40u;
+constexpr std::array<uint8_t, 16> list_bytes{0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54,
+                                             0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x78};
 constexpr uintptr_t game_alloc_rva = 0x04D9C140u; // (align, size)
 constexpr std::array<uint8_t, 10> game_alloc_bytes{0x48, 0x89, 0xC8, 0x48, 0x89, 0xD1, 0x48, 0x89, 0xC2, 0xE9};
 using GameAllocFn = void* (*)(uint64_t align, uint64_t size);
+using ListFn = void (*)(const uint8_t* vehicle, uint32_t slot, void* out, const uint8_t* shops);
 
 constexpr std::size_t max_kits = 1024u;
 constexpr std::size_t pool_size = 1u << 20u;
@@ -501,6 +538,7 @@ struct Listed {
 
 struct State {
     uintptr_t base = 0u;
+    uint32_t image_size = 0u;
     VehicleKitsThreadReady thread_ready = nullptr;
     VehicleKitsLog log = nullptr;
     bool disabled = false;
@@ -514,6 +552,10 @@ struct State {
     std::size_t pool_used = 0u;
     bool pool_tried = false;
     uint8_t* catalog_copy = nullptr; // our latest array of the item catalog
+    JumpHook list_hook;
+    std::atomic<void*> list_original{nullptr};
+    bool list_hook_tried = false;
+    VehicleShopVisits visits;
 };
 
 State* g_state = nullptr; // script thread only
@@ -572,6 +614,24 @@ void* kit_memory(void* user, std::size_t size) noexcept
     void* block = s.pool + s.pool_used;
     s.pool_used += size;
     return block;
+}
+
+void list_detour(const uint8_t* vehicle, uint32_t slot, void* out, const uint8_t* shops)
+{
+    State& s = *g_state;
+    s.visits.note(rd<uint32_t>(vehicle + kCatalogEntryKeyOffset), reinterpret_cast<const uint8_t (&)[6]>(*shops));
+    if (const auto original = reinterpret_cast<ListFn>(s.list_original.load(std::memory_order_acquire)))
+        original(vehicle, slot, out, shops);
+}
+
+void install_list_hook()
+{
+    State& s = *g_state;
+    s.list_hook_tried = true;
+    std::string error;
+    const bool ok = native_clothing::install_hook(s.list_hook, s.list_original, s.base, s.image_size, list_rva,
+                                                  reinterpret_cast<void*>(&list_detour), list_bytes, 6u, error);
+    logf(!ok, "VISE kits: vehicle item list hook %s%s", ok ? "installed" : "refused: ", error.c_str());
 }
 
 struct Call {
@@ -830,6 +890,7 @@ vise_status_t register_vehicle_kits(NativeRegistry& registry, uintptr_t image_ba
         if (!g_state)
             g_state = new State();
         g_state->base = image_base;
+        g_state->image_size = image_size;
         g_state->thread_ready = thread_ready;
         g_state->log = log;
         g_state->stopping = false;
@@ -882,11 +943,25 @@ void keep_vehicle_kits() noexcept
     }
 }
 
+std::string take_vehicle_shop_event(bool subscribed)
+{
+    if (!ready())
+        return {};
+    if (subscribed && !g_state->list_hook_tried) {
+        prepare_native_items();
+        install_list_hook();
+    }
+    return g_state->visits.take(::GetTickCount64(), subscribed);
+}
+
 void shutdown_vehicle_kits() noexcept
 {
     if (!g_state || g_state->stopping)
         return;
     g_state->stopping = true;
+    if (!native_clothing::remove_hook(g_state->list_hook))
+        logf(true, "VISE kits: the vehicle item list hook could not be removed");
+    g_state->list_hook_tried = false;
     for (Listed& listed : g_state->kits) {
         if (g_state->disabled || !guarded(remove_thunk, &listed, "taking it out", listed.kit.key))
             break;
@@ -900,6 +975,7 @@ namespace vise::core {
 vise_status_t register_vehicle_kits(NativeRegistry&, uintptr_t, uint32_t, VehicleKitsThreadReady,
                                     VehicleKitsLog) noexcept { return VISE_ERR_UNAVAILABLE; }
 void keep_vehicle_kits() noexcept {}
+std::string take_vehicle_shop_event(bool) { return {}; }
 void shutdown_vehicle_kits() noexcept {}
 } // namespace vise::core
 #endif

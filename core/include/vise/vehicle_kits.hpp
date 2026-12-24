@@ -22,12 +22,16 @@
 // item catalog and the vehicle's list are replaced by copies with one more
 // entry.
 //
+// The game asks for lists of a vehicle's parts as soon as a shop's garage door
+// opens for it, which tells mods that one is at a shop: see VehicleShopVisits.
 #include <vise.h>
 #include <vise/native_registry.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace vise::core {
@@ -102,6 +106,27 @@ void put_vehicle_kits(const VehicleKitTables& tables, const VehicleKitMemory& me
 // Takes both out again, unless the item is another's.
 void remove_vehicle_kit(const VehicleKitTables& tables, const VehicleKit& kit) noexcept;
 
+inline constexpr std::string_view kVehicleShopEvent = "vise:vehicle_shop";
+
+// The host event for a vehicle at a mod shop, at most one a second while the
+// shop asks for its parts:
+//     {"vehicle":4233198284,"shop_types":[2,11,16]}
+// `vehicle` is joaat("<model>_base_spec"); the shop sells the parts and kits of
+// any of `shop_types` (its own type and two that all have, 11 and 16).
+class VehicleShopVisits {
+public:
+    // A list of the vehicle's parts was asked for, sold at any of `shops`.
+    void note(uint32_t vehicle, const uint8_t (&shops)[6]) noexcept;
+    // The event that is due, for the latest list; empty if none is. Not
+    // `wanted`: forgets the list.
+    std::string take(uint64_t now_ms, bool wanted = true);
+
+private:
+    uint32_t vehicle_ = 0u; // 0 = nothing asked for since the last event
+    uint64_t shops_ = 0u;   // a bit for each type
+    uint64_t next_ms_ = 0u;
+};
+
 using VehicleKitsThreadReady = bool (*)() noexcept;
 using VehicleKitsLog = void (*)(bool warn, const char* line);
 
@@ -111,6 +136,11 @@ vise_status_t register_vehicle_kits(NativeRegistry& registry, uintptr_t image_ba
 // Call on the game script thread each tick; at most once a second it puts back
 // kits the game dropped by loading its tables again.
 void keep_vehicle_kits() noexcept;
+// The kVehicleShopEvent that is due, empty if none is. Call on the game script
+// thread each tick, with whether a plugin subscribes to it. The first time one
+// does, this installs the hooks for it and for adding kits, so that the game
+// doesn't stop for them once the player is at a shop.
+std::string take_vehicle_shop_event(bool subscribed);
 void shutdown_vehicle_kits() noexcept;
 
 } // namespace vise::core

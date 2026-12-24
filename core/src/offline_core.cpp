@@ -281,6 +281,14 @@ std::size_t Core::event_subscription_count() const noexcept
     return event_count_;
 }
 
+bool Core::has_event_subscription(std::string_view name) const noexcept
+{
+    std::scoped_lock lock(event_mutex_);
+    return std::any_of(event_slots_.begin(), event_slots_.end(), [name](const EventSlot& slot) {
+        return slot.owner && !slot.wildcard && std::string_view(slot.name.data(), slot.name_len) == name;
+    });
+}
+
 std::size_t Core::script_count() const noexcept
 {
     return script_count_;

@@ -98,6 +98,9 @@ void set_native_text_publish(NativeTextPublish publish) noexcept;
 // Call on the game script thread each tick; at most once a second it puts
 // cloned UI data back if the game reloaded its item UI table.
 void keep_native_items() noexcept;
+// Installs the hooks new items and their names need, which the first item would
+// otherwise do: each stops the game for about 50 ms. Script thread only.
+void prepare_native_items() noexcept;
 void shutdown_native_items() noexcept;
 bool native_mod_item_known(uint32_t hash) noexcept;
 
