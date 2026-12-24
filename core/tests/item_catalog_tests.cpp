@@ -773,6 +773,29 @@ void test_custom_cap_and_restore()
     CHECK(catalog.is_registered(0xF1000000u));
 }
 
+// The game may have another table by the time a row is added after a restore.
+void test_restore_goes_to_the_latest_table()
+{
+    World world = make_default();
+    ItemCatalog catalog{};
+    auto view = view_of(world);
+    WheelItemRequest request{};
+    request.item_id = 0xF1000000u;
+    uint32_t id = 0;
+    CHECK(catalog.register_item(view, request, id) == VISE_OK);
+    catalog.release();
+    CHECK(world.items.data == world.items_data);
+
+    std::vector<uint8_t> newer = world.items_bytes;
+    world.items.data = newer.data();
+    request.item_id = 0xF1000001u;
+    CHECK(catalog.register_item(view, request, id) == VISE_OK);
+    CHECK(world.items.data != newer.data());
+    catalog.release();
+    CHECK(world.items.data == newer.data());
+    CHECK(world.items.count == world.items_count);
+}
+
 void test_list_bounds()
 {
     ItemCatalog catalog{};
@@ -797,6 +820,7 @@ int main()
     test_oversized_nest_is_left_shared();
     test_readable_callback();
     test_custom_cap_and_restore();
+    test_restore_goes_to_the_latest_table();
     test_list_bounds();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d item catalog failure(s)\n", g_failures);

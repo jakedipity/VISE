@@ -644,13 +644,6 @@ vise_status_t ItemCatalog::register_work(WheelCatalogView& view,
         for (auto& nest : built[i].nests)
             memory.nests.push_back(std::move(nest));
         memory.rows.push_back(std::move(built[i].rows));
-        if (!memory.captured) {
-            memory.header = snaps[i].header;
-            memory.original_data = snaps[i].data;
-            memory.original_count = snaps[i].count;
-            memory.original_capacity = snaps[i].capacity;
-            memory.captured = true;
-        }
     }
 
     Entry entry{};
@@ -662,9 +655,18 @@ vise_status_t ItemCatalog::register_work(WheelCatalogView& view,
     entry.name = std::move(name_buf);
     entries_.push_back(std::move(entry));
 
+    // Captured here, where nothing can fail anymore.
     for (std::size_t i = 0; i < 4u; ++i) {
+        TableMemory& memory = tables_[i];
+        if (!memory.captured) {
+            memory.header = snaps[i].header;
+            memory.original_data = snaps[i].data;
+            memory.original_count = snaps[i].count;
+            memory.original_capacity = snaps[i].capacity;
+            memory.captured = true;
+        }
         publish_header(*snaps[i].header,
-                       tables_[i].rows.back().get(),
+                       memory.rows.back().get(),
                        built[i].count,
                        built[i].capacity);
     }
@@ -693,6 +695,7 @@ void ItemCatalog::restore_unlocked(WheelCatalogView* view) noexcept
         if (!owns_buffer(memory, fields.data))
             continue;
         publish_restore(*memory.header, memory.original_data, memory.original_count, memory.original_capacity);
+        memory.captured = false; // a later row starts from the table there then
     }
 }
 
