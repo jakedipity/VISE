@@ -35,6 +35,7 @@
 #include <cwchar>
 #include <mutex>
 #include <string>
+#include <utility>
 
 namespace vise::core {
 namespace {
@@ -94,8 +95,8 @@ struct ModItem {
     // the template's kit until refresh_kit() finds the item's own.
     std::atomic<bool> kit_pending{false};
     // UI data to put in at the next flush (script thread only). Each change to
-    // the UI table copies all of it and the old copy is never freed, so new
-    // items and names are gathered and go in together (flush_ui).
+    // the UI table copies all of it, so new items and names are gathered and go
+    // in together (flush_ui).
     bool ui_queued = false;
     // UNLOCK_IS_UNLOCK_FLAG_SET (flag hook): 1 = the game said no and we
     // said yes; logged once on the script thread.
@@ -155,6 +156,8 @@ struct State {
     std::array<ModItem, max_items> items{};
     std::atomic<uint32_t> item_count{0u};
     bool ui_ok = false; // the game allocator matched: UI data cloning offered
+    bool free_ok = false; // the game's free matched
+    uint64_t last_free_ms = 0u;
     uint64_t last_keep_ms = 0u;
     uint64_t last_flush_ms = 0u;
     bool text_ok = false; // the text lookup matched: text natives offered
@@ -1315,13 +1318,21 @@ vise_status_t set_add_section_native(void*, NativeCallContext& ctx) noexcept
 // published pointer first, count second. Memory comes from the game's own
 // allocator, and every pointer inside the clone is a deep copy, so a teardown
 // that frees the table element by element frees only blocks the game
-// allocator handed out. The old array is never freed (the game may still be
-// reading it). keep_native_items() puts clones back after a table reload.
+// allocator handed out. keep_native_items() puts clones back after a table
+// reload.
+//
+// The game's lookups in the UI, tint and cost tables were followed in the exe:
+// all use the entry they find at once, and none stores or returns the array to
+// code that does. So free_replaced_item_tables() can free our old arrays.
 
 constexpr uintptr_t game_alloc_rva = 0x04D9C140u; // (align, size) -> ptr, current allocator
 constexpr std::array<uint8_t, 10> game_alloc_bytes{0x48, 0x89, 0xC8, 0x48, 0x89,
                                                    0xD1, 0x48, 0x89, 0xC2, 0xE9};
 using GameAllocFn = void* (*)(uint64_t align, uint64_t size);
+constexpr uintptr_t game_free_rva = 0x04D9C130u; // (ptr), finds the allocator it came from
+constexpr std::array<uint8_t, 12> game_free_bytes{0xE9, 0x1B, 0x00, 0x00, 0x00, 0xCC,
+                                                  0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC};
+using GameFreeFn = void (*)(void* ptr);
 
 struct SortedTable {
     std::size_t ptr_off;
@@ -1394,7 +1405,7 @@ bool table_put(uintptr_t base, uint8_t* mgr, const SortedTable& t, const uint8_t
     (void)sorted_table::merge(arr, n, added, added_count, t.stride, fresh);
     const uint16_t cap = rd<uint16_t>(mgr + t.cap_off);
     return native_clothing::publish_array(base + manager_rva, mgr, mgr + t.ptr_off, fresh,
-                                          static_cast<uint16_t>(count), arr, n, cap >= n);
+                                          static_cast<uint16_t>(count), arr, n, cap >= n, true);
 }
 
 // Deep copy of UI entry `src` keyed `key` into `out`. name_text != 0 makes
@@ -2335,10 +2346,13 @@ vise_status_t register_native_items(NativeRegistry& registry, uintptr_t image_ba
     s->thread_ready = thread_ready;
     s->log = log;
     s->ui_ok = bytes_match(image_base, image_size, game_alloc_rva, game_alloc_bytes.data(), game_alloc_bytes.size());
+    s->free_ok = bytes_match(image_base, image_size, game_free_rva, game_free_bytes.data(), game_free_bytes.size());
     s->text_ok =
         bytes_match(image_base, image_size, text_lookup_rva, text_lookup_bytes.data(), text_lookup_bytes.size());
     if (log && !s->ui_ok)
         log(true, "VISE item UI data cloning off: game allocator does not match 1.0.2.1");
+    if (log && !s->free_ok)
+        log(true, "VISE item tables: old copies are never freed: the game's free does not match 1.0.2.1");
     g_state = s;
     start_preload(s);
     } else if (s->base != image_base || s->image_size != image_size) {
@@ -2396,6 +2410,40 @@ bool native_mod_item_known(uint32_t hash) noexcept
 void restore_native_clothing_arrays(bool discard) noexcept
 {
     native_clothing::restore_arrays(discard);
+}
+
+void free_replaced_item_tables() noexcept
+{
+    State* s = g_state;
+    if (!s || !s->free_ok || !s->thread_ready || !s->thread_ready())
+        return;
+    const uint64_t now = ::GetTickCount64();
+    if (now - s->last_free_ms < 1000u)
+        return;
+    s->last_free_ms = now;
+    struct Call {
+        GameFreeFn release;
+        std::size_t freed;
+    } c{reinterpret_cast<GameFreeFn>(s->base + game_free_rva), 0u};
+    const FaultReport r = invoke_guarded([](void* user) {
+        auto& call = *static_cast<Call*>(user);
+        call.freed = native_clothing::free_replaced_arrays(call.release);
+    }, &c);
+    if (r.faulted) {
+        s->free_ok = false;
+        logf(true, "VISE item tables: freeing an old copy faulted (code %08X ip %llX addr %llX); no more are freed",
+             r.exception_code, static_cast<unsigned long long>(r.fault_ip - s->base),
+             static_cast<unsigned long long>(r.fault_addr));
+        return;
+    }
+    if (const std::size_t lost = std::exchange(native_clothing::replaced_arrays_lost, 0u))
+        logf(true, "VISE item tables: %zu more old copies than can wait to be freed; those stay in memory", lost);
+    if (c.freed != 0u) {
+        const HeapInfo h = main_heap();
+        logf(false, "VISE item tables: %zu old cop%s freed; game memory free: %llu of %llu MB", c.freed,
+             c.freed == 1u ? "y" : "ies", static_cast<unsigned long long>(h.free >> 20u),
+             static_cast<unsigned long long>(h.size >> 20u));
+    }
 }
 
 void set_native_text_publish(NativeTextPublish publish) noexcept
@@ -2469,5 +2517,6 @@ void set_native_text_publish(NativeTextPublish) noexcept {}
 bool native_mod_item_known(uint32_t) noexcept { return false; }
 int32_t native_item_register_labeled(uint32_t, uint32_t, const char*, uint64_t, uint64_t, uint32_t*, uint32_t*) noexcept { return 0; }
 void restore_native_clothing_arrays(bool) noexcept {}
+void free_replaced_item_tables() noexcept {}
 } // namespace vise::core
 #endif

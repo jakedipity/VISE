@@ -33,8 +33,9 @@ Code: `core/src/native_items.cpp`, `core/src/native_store.cpp`, `core/src/native
   guard. A fault is logged with the step and address, and that group of natives answers "not
   ready" until the game restarts. The game keeps running.
 - **Tables are copied, never edited in place.** Sorted game tables and item set arrays get a new
-  array with the added entry; the pointer is published before the count and the old array is
-  left alone, since the game may still hold it. New memory is never freed.
+  array with the added entry; the pointer is published before the count. VISE frees its own old
+  copies of the item UI, tint and cost tables about ten seconds later, when any lookup still in
+  them should be long done. Other old arrays are left alone, since the game may still hold them.
 - **Item UI data goes in together.** The UI table has about 22,400 entries, so one copy is about
   1 MB. New items and names are gathered and put in with one copy about four times a second; an
   item's menu name and icon can therefore appear up to a quarter second after `_ITEM_INFO_ADD` or

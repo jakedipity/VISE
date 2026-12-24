@@ -158,6 +158,17 @@ add_test(NAME vise.core.native_store COMMAND vise_native_store_tests)
 add_test(NAME vise.core.native_store_mismatch COMMAND vise_native_store_tests mismatch)
 set_tests_properties(vise.core.native_store vise.core.native_store_mismatch PROPERTIES TIMEOUT 15)
 
+add_executable(vise_replaced_arrays_tests replaced_arrays_tests.cpp)
+target_link_libraries(vise_replaced_arrays_tests PRIVATE vise::offline_core)
+target_compile_features(vise_replaced_arrays_tests PRIVATE cxx_std_20)
+if(MSVC)
+    target_compile_options(vise_replaced_arrays_tests PRIVATE /W4 /permissive- /utf-8 /WX)
+else()
+    target_compile_options(vise_replaced_arrays_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+add_test(NAME vise.core.replaced_arrays COMMAND vise_replaced_arrays_tests)
+set_tests_properties(vise.core.replaced_arrays PROPERTIES TIMEOUT 15)
+
 add_executable(vise_native_items_preload_tests native_items_preload_tests.cpp)
 target_link_libraries(vise_native_items_preload_tests PRIVATE vise::offline_core)
 target_compile_features(vise_native_items_preload_tests PRIVATE cxx_std_20)
@@ -322,6 +333,7 @@ add_custom_target(vise_core_tests DEPENDS
     vise_clothing_inventory_tests
     vise_native_items_preload_tests
     vise_native_store_tests
+    vise_replaced_arrays_tests
     vise_overlay_boot_gate_tests
     vise_frame_gen_compat_tests
     vise_item_catalog_tests

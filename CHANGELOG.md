@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - **Weapon wheel restore (`core/src/item_catalog.cpp`):** after VISE has put the wheel's tables back once, weapons added later are taken out to the tables the game has then, not to the first ones.
+- **Item table copies are freed (`core/src/native_items.cpp`):** VISE frees its old copies of the game's item UI, tint and cost tables about ten seconds after a newer copy replaces them.
 
 ## [0.9.10] - 2026-12-24
 

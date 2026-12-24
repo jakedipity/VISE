@@ -64,9 +64,12 @@ Mod items are in no source list, so this is the check that hides them in stores.
 - Table: `db = *(base+0x0ABB9AA8)`, records at db+0x30, u16 count db+0x38, stride 0x28, sorted by
   u32 item hash. Record: +0x18 variants, u16 count +0x20 (+0x22 cap). Every reader in the exe
   (0x01907320, 0x020A0680, 0x01D1D9F0, 0x01DF7560, 0x02ED2440, 0x02ED26F0, 0x02ED3F80,
-  0x02ED4FA0, 0x02EE5D10, 0x02EE6090, 0x03339860, 0x03E9D090, 0x03E9DAD0) reads only +0 and
-  +0x18/+0x20, binary-searching inline. The inventory transaction code (0x02ED....) finds the
-  variant by cost id with 0x03339930 (linear, stride 0x30).
+  0x02ED4FA0, 0x02EE5D10, 0x02EE6090, 0x03339860, 0x03E9D090, 0x03E9DAD0, 0x03E9EE30,
+  0x0544C6C0) reads only +0 and +0x18/+0x20, binary-searching inline, and none keeps a pointer
+  into the array once it is done. That also holds for the item UI table
+  (`*(base+0x0ABB75A0)`+0x110) and the tint table (+0xC8), so an old copy of these can be freed.
+  The inventory transaction code (0x02ED....) finds the variant by cost id with 0x03339930
+  (linear, stride 0x30).
 - Variant (0x30): +0 u32 cost id, +8 u32, +0x10 currencies `{u32 currency, u32 amount}` with u16
   count +0x18, +0x20 unlock requirements with u16 count +0x28 (all must be UNLOCK_IS_UNLOCKED).
 - Since readers are inline, the price is added to the table itself (not hooked): a copy of a

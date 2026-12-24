@@ -69,7 +69,7 @@
 // FILLOUT_UI_DATA, the LOCALIZATION natives and engine name lookups find the
 // item; keep_native_items() puts the clones back after a table reload. New
 // items and names are gathered and go in together about four times a second:
-// every change copies the whole UI table and the old copy is never freed.
+// every change copies the whole UI table.
 //
 // Set arrays are replaced using the game allocator and retained while the
 // game may hold the pointers. Current owned headers are restored at shutdown.
@@ -115,5 +115,9 @@ int32_t native_item_register_labeled(uint32_t hash, uint32_t template_hash, cons
                                      uint32_t* out_label_text, uint32_t* out_icon_swapped) noexcept;
 
 void restore_native_clothing_arrays(bool discard = true) noexcept;
+// Frees our copies of the game's item UI, tint and cost tables about ten
+// seconds after newer ones replaced them. Call on the game script thread each
+// tick.
+void free_replaced_item_tables() noexcept;
 
 } // namespace vise::core

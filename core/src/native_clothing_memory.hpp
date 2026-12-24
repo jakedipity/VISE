@@ -100,10 +100,35 @@ inline void publish_header(uint8_t* header, uint8_t* data, uint16_t count, uint1
         publish<uint16_t>(header + 8u, count);
 }
 
+// Our arrays that newer ones took the place of. A lookup may still be in one,
+// so each waits for replaced_array_passes calls of free_replaced_arrays().
+// Counting calls instead of time holds even when the whole game was suspended.
+// This is a grace period, not a guarantee: a single thread stopped in the middle
+// of a lookup for all of it would go on in freed memory.
+struct ReplacedArray {
+    uint8_t* data = nullptr;
+    uint32_t passes = 0u;
+};
+inline std::array<ReplacedArray, 1024> replaced_arrays{};
+inline std::size_t replaced_array_count = 0u;
+inline std::size_t replaced_arrays_lost = 0u; // no room: never freed
+inline constexpr uint32_t replaced_array_passes = 10u;
+
+inline void free_later(uint8_t* data) noexcept
+{
+    if (replaced_array_count < replaced_arrays.size())
+        replaced_arrays[replaced_array_count++] = {data, 0u};
+    else
+        ++replaced_arrays_lost;
+}
+
 // Called only on the serialized script dispatch, inside a fault guard.
+// `free_replaced`: free our array this one replaces, later. Only for tables no
+// game code keeps a pointer into after its lookup. The game's own is kept.
 inline bool publish_array(uintptr_t owner_slot, uint8_t* owner, uint8_t* header,
                           uint8_t* replacement, uint16_t count, const uint8_t* expected,
-                          uint16_t expected_count, bool update_capacity = true)
+                          uint16_t expected_count, bool update_capacity = true,
+                          bool free_replaced = false)
 {
     if (!owner || !header || !replacement || (reinterpret_cast<uintptr_t>(header) & 7u) != 0u)
         return false;
@@ -116,6 +141,7 @@ inline bool publish_array(uintptr_t owner_slot, uint8_t* owner, uint8_t* header,
     if (old != expected || old_count != expected_count)
         return false;
     const auto cap = update_capacity ? count : old_cap;
+    bool ours = false;
     ArrayEdit* edit = nullptr;
     for (std::size_t i = array_edit_count; i > 0u; --i) {
         auto& e = array_edits[i - 1u];
@@ -134,9 +160,28 @@ inline bool publish_array(uintptr_t owner_slot, uint8_t* owner, uint8_t* header,
         edit->replacement = replacement;
         edit->count = count;
         edit->cap = cap;
+        ours = true;
     }
     publish_header(header, replacement, count, cap, old_count, update_capacity);
+    if (free_replaced && ours)
+        free_later(old);
     return true;
+}
+
+// Call about once a second on the script dispatch, inside a fault guard.
+// `release` is the game's free. Returns how many it freed.
+inline std::size_t free_replaced_arrays(void (*release)(void*))
+{
+    const std::size_t waiting = replaced_array_count;
+    replaced_array_count = 0u; // nothing is freed twice if `release` faults
+    for (std::size_t i = 0u; i < waiting; ++i) {
+        ReplacedArray array = replaced_arrays[i];
+        if (++array.passes < replaced_array_passes)
+            replaced_arrays[replaced_array_count++] = array;
+        else
+            release(array.data);
+    }
+    return waiting - replaced_array_count;
 }
 
 inline void restore_arrays(bool discard = true) noexcept

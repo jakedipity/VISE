@@ -502,7 +502,7 @@ bool edit_cost(uintptr_t base, uint8_t* db, const uint8_t* arr, uint16_t n, uint
         std::memcpy(fresh + head + (replacement ? cost_record_size : 0u), arr + tail, total - tail);
     const uint16_t cap = rd<uint16_t>(db + cost_table_cap);
     return native_clothing::publish_array(base + cost_db_rva, db, db + cost_table_ptr,
-                                          fresh, count, arr, n, cap >= n);
+                                          fresh, count, arr, n, cap >= n, true);
 }
 
 struct PriceCall {

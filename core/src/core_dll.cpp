@@ -5413,6 +5413,7 @@ void script_tick_detour(void* script_thread)
                                     vise::core::keep_native_items();
                                     run_weapon_bridge_tick();
                                     vise::core::keep_native_store();
+                                    vise::core::free_replaced_item_tables();
                                 }
                             } catch (...) {
                             }
