@@ -81,6 +81,7 @@ struct ModItem {
     uint32_t ui_source = 0u;
     uint32_t template_hash = 0u;
     uint32_t name_text = 0u;
+    uint32_t description_text = 0u; // the same for its description
     // Icon key swap applied to the cloned UI raw records (0 = keep).
     uint64_t icon_from = 0u;
     uint64_t icon_to = 0u;
@@ -109,7 +110,7 @@ struct ModText {
     std::atomic<uint32_t> hash{0u};
     std::atomic<const char*> words{nullptr}; // never freed
 };
-constexpr std::size_t max_texts = 256u;
+constexpr std::size_t max_texts = 2u * max_items; // names, descriptions and _TEXT_SET's
 
 // UNLOCK_IS_VISIBLE / UNLOCK_IS_UNLOCKED implementations (hash, u32) -> bool.
 // The wardrobe lists an item, and shows a tab, only when the item is visible
@@ -1310,7 +1311,8 @@ vise_status_t set_add_section_native(void*, NativeCallContext& ctx) noexcept
 //   +0x28 (+0x2A cap).
 // Label (0x18): +0 u32 label type, +8 u32* text hashes, +0x10 u16 count
 //   (+0x12 cap). 0x73186832 = joaat("LABEL_TYPE_LABEL") is the item name;
-//   0x00DCA6E6 is a name some callers prefer over it.
+//   0x00DCA6E6 is a name some callers prefer over it; 0x6BB4C3BC =
+//   joaat("LABEL_TYPE_DESC") is the description.
 // The per-item tint table (GET_ITEM_TINT_INDEX) is [mgr+0xC8], u16 count
 // [mgr+0xD0], stride 0x0C (u32 hash, u32 tint).
 //
@@ -1345,6 +1347,7 @@ constexpr SortedTable tint_table{0xC8u, 0xD0u, 0xD2u, 0x0Cu};
 
 constexpr uint32_t label_type_label = 0x73186832u; // joaat("LABEL_TYPE_LABEL")
 constexpr uint32_t label_type_alt_name = 0x00DCA6E6u;
+constexpr uint32_t label_type_desc = 0x6BB4C3BCu; // joaat("LABEL_TYPE_DESC")
 constexpr std::size_t ui_entry_size = 0x30u;
 constexpr std::size_t ui_label_size = 0x18u;
 constexpr std::size_t ui_record_size = 0x18u;
@@ -1410,9 +1413,10 @@ bool table_put(uintptr_t base, uint8_t* mgr, const SortedTable& t, const uint8_t
 
 // Deep copy of UI entry `src` keyed `key` into `out`. name_text != 0 makes
 // every name label hold exactly that text hash (adding a LABEL_TYPE_LABEL
-// label when the source has none).
+// label when the source has none), and description_text does so for the
+// LABEL_TYPE_DESC label.
 bool ui_clone(uintptr_t base, const uint8_t* src, uint32_t src_key, uint32_t key, uint32_t name_text,
-              uint8_t* out, uint64_t icon_from, uint64_t icon_to, uint32_t& icon_swapped)
+              uint32_t description_text, uint8_t* out, uint64_t icon_from, uint64_t icon_to, uint32_t& icon_swapped)
 {
     std::memcpy(out, src, ui_entry_size);
     std::memcpy(out, &key, 4u);
@@ -1425,10 +1429,19 @@ bool ui_clone(uintptr_t base, const uint8_t* src, uint32_t src_key, uint32_t key
     const uint16_t nl = rd<uint16_t>(src + 0x18u);
     if (nl > max_ui_list || (nl != 0u && !sane_ptr(labels)))
         return false;
-    bool has_label = false;
-    for (uint16_t i = 0u; i < nl; ++i)
-        has_label = has_label || rd<uint32_t>(labels + static_cast<std::size_t>(i) * ui_label_size) == label_type_label;
-    const uint16_t total = static_cast<uint16_t>(nl + ((name_text != 0u && !has_label) ? 1u : 0u));
+    const auto has = [&](uint32_t type) {
+        for (uint16_t i = 0u; i < nl; ++i) {
+            if (rd<uint32_t>(labels + static_cast<std::size_t>(i) * ui_label_size) == type)
+                return true;
+        }
+        return false;
+    };
+    std::array<uint32_t, 2> added{};
+    uint16_t total = nl;
+    if (name_text != 0u && !has(label_type_label))
+        added[total++ - nl] = label_type_label;
+    if (description_text != 0u && !has(label_type_desc))
+        added[total++ - nl] = label_type_desc;
     uint8_t* fresh = nullptr;
     if (total != 0u) {
         fresh = game_alloc(base, static_cast<std::size_t>(total) * ui_label_size);
@@ -1437,7 +1450,7 @@ bool ui_clone(uintptr_t base, const uint8_t* src, uint32_t src_key, uint32_t key
     }
     for (uint16_t i = 0u; i < total; ++i) {
         uint8_t* d = fresh + static_cast<std::size_t>(i) * ui_label_size;
-        uint32_t type = label_type_label;
+        uint32_t type = 0u;
         const uint8_t* vals = nullptr;
         uint16_t nv = 0u;
         if (i < nl) {
@@ -1449,17 +1462,20 @@ bool ui_clone(uintptr_t base, const uint8_t* src, uint32_t src_key, uint32_t key
             if (nv > max_ui_list || (nv != 0u && !sane_ptr4(vals)))
                 return false;
         } else {
+            type = added[i - nl];
             std::memcpy(d, &type, 4u);
         }
-        const bool is_name = name_text != 0u && (type == label_type_label || type == label_type_alt_name);
-        const uint16_t keep = is_name ? 1u : nv;
+        const uint32_t text = type == label_type_label || type == label_type_alt_name ? name_text
+                              : type == label_type_desc                               ? description_text
+                                                                                      : 0u;
+        const uint16_t keep = text != 0u ? 1u : nv;
         uint8_t* nvals = nullptr;
         if (keep != 0u) {
             nvals = game_alloc(base, static_cast<std::size_t>(keep) * 4u);
             if (!nvals)
                 return false;
-            if (is_name)
-                std::memcpy(nvals, &name_text, 4u);
+            if (text != 0u)
+                std::memcpy(nvals, &text, 4u);
             else
                 std::memcpy(nvals, vals, static_cast<std::size_t>(nv) * 4u);
         }
@@ -1588,7 +1604,7 @@ void ui_thunk(void* user)
                 b.result[k] = -3;
             } else {
                 item.last_icon_swapped = 0u;
-                if (ui_clone(b.base, src, source_key, hash, item.name_text,
+                if (ui_clone(b.base, src, source_key, hash, item.name_text, item.description_text,
                              b.ui.data() + static_cast<std::size_t>(b.put) * ui_entry_size, item.icon_from,
                              item.icon_to, item.last_icon_swapped)) {
                     built[k] = true;
@@ -2255,7 +2271,8 @@ using native_clothing::bytes_match;
 // the item's name labels through joaat("vise_item_<hex>"). Script thread only.
 int32_t native_item_register_labeled(uint32_t hash, uint32_t template_hash, const char* label,
                                      uint64_t template_icon_key, uint64_t icon_key,
-                                     uint32_t* out_label_text, uint32_t* out_icon_swapped) noexcept
+                                     uint32_t* out_label_text, uint32_t* out_icon_swapped,
+                                     const char* description) noexcept
 {
     if (out_label_text)
         *out_label_text = 0u;
@@ -2264,7 +2281,9 @@ int32_t native_item_register_labeled(uint32_t hash, uint32_t template_hash, cons
     if (hash == 0u || template_hash == 0u)
         return 0;
     State* s = g_state;
-    if (!s || s->disabled || s->stopping || !ready())
+    if (s && s->disabled)
+        return -6;
+    if (!ready())
         return -1;
     int32_t added = 0;
     try {
@@ -2307,6 +2326,24 @@ int32_t native_item_register_labeled(uint32_t hash, uint32_t template_hash, cons
         item->name_dirty = item->name_dirty || item->name_text != text;
         item->name_text = text;
     }
+    uint32_t description_text = 0u;
+    if (description && description[0] != '\0') {
+        WordsRead w{};
+        if (!read_words_arg(description, w))
+            return -4;
+        char desc_name[32];
+        std::snprintf(desc_name, sizeof(desc_name), "vise_item_desc_%08x", hash);
+        description_text = joaat(desc_name);
+        if (description_text == 0u)
+            description_text = 1u;
+        try {
+            if (!ensure_text_hook() || !text_put(description_text, w))
+                return -4;
+        } catch (...) {
+            return -4;
+        }
+    }
+    item->description_text = description_text;
     const int32_t ui = ui_apply(*item, true);
     if (out_label_text)
         *out_label_text = has_label ? text : item->name_text;
@@ -2515,7 +2552,7 @@ void keep_native_items() noexcept {}
 void shutdown_native_items() noexcept {}
 void set_native_text_publish(NativeTextPublish) noexcept {}
 bool native_mod_item_known(uint32_t) noexcept { return false; }
-int32_t native_item_register_labeled(uint32_t, uint32_t, const char*, uint64_t, uint64_t, uint32_t*, uint32_t*) noexcept { return 0; }
+int32_t native_item_register_labeled(uint32_t, uint32_t, const char*, uint64_t, uint64_t, uint32_t*, uint32_t*, const char*) noexcept { return 0; }
 void restore_native_clothing_arrays(bool) noexcept {}
 void free_replaced_item_tables() noexcept {}
 } // namespace vise::core

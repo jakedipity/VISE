@@ -14,12 +14,14 @@
 #include <vise/fault_guard.hpp>
 #include <vise/jump_hook.hpp>
 #include <vise/native_items.hpp>
+#include <vise/sorted_table.hpp>
 #include "native_clothing_memory.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #undef exception_code
 
+#include <algorithm>
 #include <array>
 #include <bitset>
 #include <cstdint>
@@ -29,7 +31,9 @@
 #include <cstring>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace vise::core {
 namespace {
@@ -505,10 +509,33 @@ bool edit_cost(uintptr_t base, uint8_t* db, const uint8_t* arr, uint16_t n, uint
                                           fresh, count, arr, n, cap >= n, true);
 }
 
+struct alignas(8) CostRecord {
+    std::array<uint8_t, cost_record_size> bytes;
+};
+
+// Inserts or replaces `records` (sorted by hash, each hash once) with one new
+// copy of the table.
+bool put_costs(uintptr_t base, uint8_t* db, const uint8_t* arr, uint16_t n, std::span<const CostRecord> records)
+{
+    const auto* added = reinterpret_cast<const uint8_t*>(records.data());
+    const auto added_count = static_cast<uint32_t>(records.size());
+    const uint32_t count = sorted_table::merged_count(arr, n, added, added_count, cost_record_size);
+    if (count > 0xFFFFu)
+        return false;
+    auto* fresh = game_alloc(base, static_cast<std::size_t>(count) * cost_record_size);
+    if (!fresh)
+        return false;
+    (void)sorted_table::merge(arr, n, added, added_count, cost_record_size, fresh);
+    const uint16_t cap = rd<uint16_t>(db + cost_table_cap);
+    return native_clothing::publish_array(base + cost_db_rva, db, db + cost_table_ptr, fresh,
+                                          static_cast<uint16_t>(count), arr, n, cap >= n, true);
+}
+
 struct PriceCall {
     uintptr_t base;
     uint32_t hash;
     ItemCost& item;
+    std::vector<CostRecord>* later; // null = put it in now; otherwise has room for it
     int32_t result = 0;
     uint32_t template_used = 0u;
     uint32_t cost_id = 0u;
@@ -566,6 +593,9 @@ void price_thunk(void* user)
         return;
     }
     const uint8_t* templ = price.template_hash ? find_record(arr, n, price.template_hash) : nullptr;
+    if (!templ && price.template_hash && c.later)
+        templ = find_record(reinterpret_cast<const uint8_t*>(c.later->data()),
+                            static_cast<uint16_t>(c.later->size()), price.template_hash);
     if (!templ || !cash_only(templ)) {
         templ = nullptr;
         for (uint16_t i = 0u; i < n && !templ; ++i) {
@@ -608,7 +638,9 @@ void price_thunk(void* user)
     ItemCost::Live next{db, var, cur, std::nullopt};
     if (mine)
         std::memcpy(next.original.emplace().data(), mine, cost_record_size);
-    if (!edit_cost(c.base, db, arr, n, hash, mine != nullptr, rec)) {
+    if (c.later) {
+        std::memcpy(c.later->emplace_back().bytes.data(), rec, cost_record_size);
+    } else if (!edit_cost(c.base, db, arr, n, hash, mine != nullptr, rec)) {
         c.result = -5;
         return;
     }
@@ -616,12 +648,13 @@ void price_thunk(void* user)
     c.result = 1;
 }
 
-int32_t price_apply(uint32_t hash, ItemCost& it) noexcept
+// `later`: collect a new record there for put_costs() instead.
+int32_t price_apply(uint32_t hash, ItemCost& it, std::vector<CostRecord>* later = nullptr) noexcept
 {
     State* s = g_state;
     if (!s->price_ok)
         return 4;
-    PriceCall c{s->base, hash, it};
+    PriceCall c{s->base, hash, it, later};
     const FaultReport r = invoke_guarded(price_thunk, &c);
     if (r.faulted) {
         s->disabled = true;
@@ -636,6 +669,30 @@ int32_t price_apply(uint32_t hash, ItemCost& it) noexcept
         logf(false, "VISE item cost %08X: $%u (cost id %08X, record copied from %08X)",
              hash, it.custom ? it.custom->amount : it.store->price.amount, c.cost_id, c.template_used);
     return c.result;
+}
+
+// False when the store natives are off after a fault. What could not be put in
+// is still missing the next time.
+bool put_missing(std::span<const CostRecord> records) noexcept
+{
+    struct Call {
+        uintptr_t base;
+        std::span<const CostRecord> records;
+        bool ok;
+    } c{g_state->base, records, false};
+    if (invoke_guarded([](void* user) {
+            auto& call = *static_cast<Call*>(user);
+            auto* db = rd<uint8_t*>(reinterpret_cast<const uint8_t*>(call.base + cost_db_rva));
+            call.ok = put_costs(call.base, db, rd<uint8_t*>(db + cost_table_ptr),
+                                rd<uint16_t>(db + cost_table_count), call.records);
+        }, &c).faulted) {
+        g_state->disabled = true;
+        logf(true, "VISE store: putting prices back faulted; store natives off");
+        return false;
+    }
+    if (!c.ok)
+        logf(true, "VISE store: %zu prices could not be put back", records.size());
+    return true;
 }
 
 vise_status_t item_cost_set_native(void*, NativeCallContext& ctx) noexcept
@@ -696,6 +753,89 @@ vise_status_t item_cost_clear_native(void*, NativeCallContext& ctx) noexcept
         costs.erase(pos);
     ctx.set_return_i32(1);
     return VISE_OK;
+}
+
+// Gives the {pointer, u16 count, u16 capacity} list at `header` elements of
+// its own, copied from the ones it points to.
+bool own_list(uintptr_t base, uint8_t* header, std::size_t width)
+{
+    const uint8_t* old = rd<uint8_t*>(header);
+    const uint16_t count = rd<uint16_t>(header + 8u);
+    uint8_t* fresh = nullptr;
+    if (count != 0u) {
+        fresh = old ? game_alloc(base, static_cast<std::size_t>(count) * width) : nullptr;
+        if (!fresh)
+            return false;
+        std::memcpy(fresh, old, static_cast<std::size_t>(count) * width);
+    }
+    std::memcpy(header, &fresh, 8u);
+    std::memcpy(header + 10u, &count, 2u);
+    return true;
+}
+
+// A copy of the record `templ` for `hash`, with lists of its own.
+bool copy_cost(uintptr_t base, const uint8_t* templ, uint32_t hash, uint8_t* rec)
+{
+    std::memcpy(rec, templ, cost_record_size);
+    std::memcpy(rec, &hash, 4u);
+    if (rd<uint32_t>(rec + 0x10u) == rd<uint32_t>(templ)) // the game's records name their item twice
+        std::memcpy(rec + 0x10u, &hash, 4u);
+    if (!own_list(base, rec + 0x18u, cost_variant_size))
+        return false;
+    auto* variants = rd<uint8_t*>(rec + 0x18u);
+    for (uint16_t i = 0u; i < rd<uint16_t>(rec + 0x20u); ++i) {
+        uint8_t* variant = variants + static_cast<std::size_t>(i) * cost_variant_size;
+        if (!own_list(base, variant + 0x10u, 8u))
+            return false;
+        std::memset(variant + 0x20u, 0, 0x10u); // no unlock requirements
+    }
+    return true;
+}
+
+struct CopyPricesCall {
+    uintptr_t base;
+    std::span<PriceCopy> copies;
+    std::vector<CostRecord>& made; // has room for all
+};
+
+void copy_prices_thunk(void* user)
+{
+    auto& c = *static_cast<CopyPricesCall*>(user);
+    const auto all = [&](int32_t result) {
+        for (PriceCopy& copy : c.copies)
+            copy.result = result;
+    };
+    auto* db = rd<uint8_t*>(reinterpret_cast<const uint8_t*>(c.base + cost_db_rva));
+    if (!sane_ptr(db) || rd<uint16_t>(db + cost_table_count) == 0u)
+        return all(2);
+    const uint8_t* arr = rd<uint8_t*>(db + cost_table_ptr);
+    const uint16_t n = rd<uint16_t>(db + cost_table_count);
+    if (!sane_ptr(arr) || n == 0xFFFFu)
+        return all(-6);
+    for (PriceCopy& copy : c.copies) {
+        copy.result = 1;
+        if (find_record(arr, n, copy.hash))
+            continue;
+        const uint8_t* templ = find_record(arr, n, copy.template_hash);
+        CostRecord record{};
+        if (!templ)
+            copy.result = -4;
+        else if (!copy_cost(c.base, templ, copy.hash, record.bytes.data()))
+            copy.result = -5;
+        else
+            c.made.push_back(record);
+    }
+    if (c.made.empty())
+        return;
+    std::sort(c.made.begin(), c.made.end(), [](const CostRecord& a, const CostRecord& b) {
+        return rd<uint32_t>(a.bytes.data()) < rd<uint32_t>(b.bytes.data());
+    });
+    if (put_costs(c.base, db, arr, n, c.made))
+        return;
+    for (PriceCopy& copy : c.copies) {
+        if (copy.result == 1 && !find_record(arr, n, copy.hash))
+            copy.result = -5;
+    }
 }
 
 vise_status_t store_item_add_native(void*, NativeCallContext& ctx) noexcept
@@ -1338,6 +1478,31 @@ vise_status_t register_native_store(NativeRegistry& registry, uintptr_t image_ba
     return VISE_OK;
 }
 
+void native_store_copy_prices(std::span<PriceCopy> copies) noexcept
+{
+    State* s = g_state;
+    const auto all = [&](int32_t result) {
+        for (PriceCopy& copy : copies)
+            copy.result = result;
+    };
+    if (s && (s->disabled || !s->price_ok))
+        return all(-2);
+    if (!ready())
+        return all(-1);
+    std::vector<CostRecord> made;
+    try {
+        made.reserve(copies.size());
+    } catch (...) {
+        return all(-5);
+    }
+    CopyPricesCall c{s->base, copies, made};
+    if (invoke_guarded(copy_prices_thunk, &c).faulted) {
+        s->disabled = true;
+        logf(true, "VISE store: copying prices faulted; store natives off");
+        all(-2);
+    }
+}
+
 void shutdown_native_store() noexcept
 {
     State* s = g_state;
@@ -1366,8 +1531,14 @@ void keep_native_store() noexcept
     if (now - s->last_keep_ms < 1000u)
         return;
     s->last_keep_ms = now;
+    std::vector<CostRecord> missing; // sorted, as s->costs is
+    try {
+        missing.reserve(s->costs.size());
+    } catch (...) {
+        return;
+    }
     for (auto& [hash, cost] : s->costs) {
-        const int32_t r = price_apply(hash, cost);
+        const int32_t r = price_apply(hash, cost, &missing);
         if (r > 0 && cost.store)
             cost.store->on_sale.store(true, std::memory_order_release);
         if (r < 0)
@@ -1375,6 +1546,8 @@ void keep_native_store() noexcept
         if (s->disabled)
             return;
     }
+    if (!missing.empty() && !put_missing(missing))
+        return;
     if (s->item_count.load(std::memory_order_acquire) == 0u)
         return;
     if (invoke_guarded([](void* user) {
@@ -1423,6 +1596,7 @@ void keep_native_store() noexcept
 namespace vise::core {
 vise_status_t register_native_store(NativeRegistry&, uintptr_t, uint32_t, NativeStoreThreadReady,
                                     NativeStoreLog) noexcept { return VISE_ERR_UNAVAILABLE; }
+void native_store_copy_prices(std::span<PriceCopy>) noexcept {}
 void keep_native_store() noexcept {}
 void shutdown_native_store() noexcept {}
 bool store_redirect_only(uint32_t) noexcept { return false; }

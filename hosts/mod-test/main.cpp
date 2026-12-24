@@ -501,7 +501,7 @@ constexpr std::pair<uint64_t, const char*> vise_builtin_natives[] = {
     {vise::core::wardrobe_get_item_native_hash, vise::core::wardrobe_get_item_native_name},
     {vise::core::wardrobe_has_item_native_hash, vise::core::wardrobe_has_item_native_name},
     {vise::core::wardrobe_add_item_native_hash, vise::core::wardrobe_add_item_native_name},
-    // Clothing items, store racks and the store counter. Same hashes core registers
+    // Clothing items, store racks, the store counter and vehicle kits. Same hashes core registers
     // on 1.0.2.1, so a test can fake them. Offline they answer zero until faked.
     {0x5649534549494144ull, "VISE::_ITEM_INFO_ADD"},
     {0x5649534557475254ull, "VISE::_WARDROBE_GRANT"},
@@ -524,6 +524,7 @@ constexpr std::pair<uint64_t, const char*> vise_builtin_natives[] = {
     {0x564953454D454D47ull, "VISE::_GAME_MEMORY"},
     {0x56495345524B5754ull, "VISE::_STORE_RACKS_WATCH"},
     {0x56495345434E5452ull, "VISE::_STORE_COUNTER_OPEN"},
+    {0x56495345564B4144ull, "VISE::_VEHICLE_KIT_ADD"},
 };
 
 // The fake game and what one test file reported.

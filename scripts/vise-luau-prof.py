@@ -392,6 +392,11 @@ VISE_BUILTIN_NATIVES: dict[str, dict[str, str]] = {
         "hash": "0x5649534550485331",
         "signature": "u32->b",
     },
+    "VISE::_VEHICLE_KIT_ADD": {
+        "name": "VISE::_VEHICLE_KIT_ADD",
+        "hash": "0x56495345564B4144",
+        "signature": "u32,buf,buf,u32,buf,buf,buf,u32->i32",  # kit, model, shop types, count, name, description, parts, count
+    },
     "VISE::_PHONE_NOTIFY": {
         "name": "VISE::_PHONE_NOTIFY",
         "hash": "0x5649534550484E31",

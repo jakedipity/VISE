@@ -156,7 +156,9 @@ else()
 endif()
 add_test(NAME vise.core.native_store COMMAND vise_native_store_tests)
 add_test(NAME vise.core.native_store_mismatch COMMAND vise_native_store_tests mismatch)
-set_tests_properties(vise.core.native_store vise.core.native_store_mismatch PROPERTIES TIMEOUT 15)
+add_test(NAME vise.core.native_items_descriptions COMMAND vise_native_store_tests descriptions)
+set_tests_properties(vise.core.native_store vise.core.native_store_mismatch
+    vise.core.native_items_descriptions PROPERTIES TIMEOUT 15)
 
 add_executable(vise_replaced_arrays_tests replaced_arrays_tests.cpp)
 target_link_libraries(vise_replaced_arrays_tests PRIVATE vise::offline_core)
@@ -179,8 +181,9 @@ else()
 endif()
 add_test(NAME vise.core.native_items_preload COMMAND vise_native_items_preload_tests)
 set_tests_properties(vise.core.native_items_preload PROPERTIES TIMEOUT 15)
-# Both synthetic images register the item lookup beside the preload file.
-set_tests_properties(vise.core.native_items_preload vise.core.native_store PROPERTIES RESOURCE_LOCK item_preload)
+# These synthetic images register the item lookup beside the preload file.
+set_tests_properties(vise.core.native_items_preload vise.core.native_store
+    vise.core.native_items_descriptions PROPERTIES RESOURCE_LOCK item_preload)
 
 add_executable(vise_overlay_boot_gate_tests
     overlay_boot_gate_tests.cpp
@@ -246,6 +249,19 @@ else()
 endif()
 add_test(NAME vise.core.vehicle_mod_shop COMMAND vise_vehicle_mod_shop_tests)
 set_tests_properties(vise.core.vehicle_mod_shop PROPERTIES TIMEOUT 15)
+
+add_executable(vise_vehicle_kits_tests
+    vehicle_kits_tests.cpp
+)
+target_link_libraries(vise_vehicle_kits_tests PRIVATE vise::offline_core)
+target_compile_features(vise_vehicle_kits_tests PRIVATE cxx_std_20)
+if(MSVC)
+    target_compile_options(vise_vehicle_kits_tests PRIVATE /W4 /permissive- /utf-8 /WX)
+else()
+    target_compile_options(vise_vehicle_kits_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+add_test(NAME vise.core.vehicle_kits COMMAND vise_vehicle_kits_tests)
+set_tests_properties(vise.core.vehicle_kits PROPERTIES TIMEOUT 15)
 
 add_executable(vise_update_reminder_tests
     update_reminder_tests.cpp
@@ -339,6 +355,7 @@ add_custom_target(vise_core_tests DEPENDS
     vise_item_catalog_tests
     vise_weapon_register_tests
     vise_vehicle_mod_shop_tests
+    vise_vehicle_kits_tests
     vise_overlay_hdr_tests
     vise_mod_package_tests
 )

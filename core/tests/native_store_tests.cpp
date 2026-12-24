@@ -36,11 +36,13 @@ constexpr uint64_t cost_clear = 0x564953454943434Cull;
 constexpr uint64_t store_add = 0x5649534553544941ull;
 constexpr uint64_t store_info = 0x5649534553544946ull;
 constexpr uint64_t item_add = 0x5649534549494144ull;
+constexpr uint64_t text_set = 0x5649534554585354ull;
 constexpr uint32_t image_size = 0x0ABBA000u;
 constexpr uintptr_t source_rva = 0x03E9B220u;
 constexpr uintptr_t reader_rva = 0x01907320u;
 constexpr uintptr_t slot_rva = 0x0ABB9AA8u;
 constexpr uintptr_t alloc_rva = 0x04D9C140u;
+constexpr uintptr_t text_rva = 0x0375D280u;
 constexpr uint32_t cash = 0x7C407083u;
 
 struct alignas(8) Currency {
@@ -105,7 +107,7 @@ struct Stock {
 
 bool thread_ready = true;
 bool refuse_alloc = false;
-alignas(16) std::array<uint8_t, 65536> arena{};
+alignas(16) std::array<uint8_t, 262144> arena{};
 std::size_t used = 0u;
 
 // The checked allocator prologue swaps its two arguments.
@@ -134,6 +136,13 @@ void write(uint8_t* p, T value)
 
 bool ready() noexcept { return thread_ready; }
 
+void install_allocator(uint8_t* base)
+{
+    put(base, alloc_rva, {0x48, 0x89, 0xC8, 0x48, 0x89, 0xD1, 0x48, 0x89, 0xC2, 0xE9, 0, 0, 0, 0,
+                          0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0});
+    write(base + alloc_rva + 16u, &allocate);
+}
+
 void install_items(uint8_t* base, NativeRegistry& registry)
 {
     // Only hash 10 has item info. The lookup calls a gate that returns
@@ -153,6 +162,13 @@ void install_items(uint8_t* base, NativeRegistry& registry)
     CHECK(register_native_items(registry, reinterpret_cast<uintptr_t>(base), image_size, ready, nullptr) == VISE_OK);
 }
 
+int32_t copy_price(uint32_t hash, uint32_t template_hash)
+{
+    PriceCopy copy{hash, template_hash};
+    native_store_copy_prices({&copy, 1u});
+    return copy.result;
+}
+
 void run(bool mismatch)
 {
     auto* base = static_cast<uint8_t*>(::VirtualAlloc(nullptr, image_size, MEM_RESERVE, PAGE_EXECUTE_READWRITE));
@@ -165,9 +181,7 @@ void run(bool mismatch)
                            0x31, 0xC0, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0x5D, 0x5F, 0x5E, 0x41, 0x5E, 0xC3});
     put(base, reader_rva, {0x56, 0x57, 0x53, 0x85, 0xD2, 0x0F, 0x88, 0xCE, 0, 0, 0, 0x48, 0x8B, 0x05});
     write(base + reader_rva + 14u, static_cast<int32_t>(slot_rva - reader_rva - 18u + (mismatch ? 8u : 0u)));
-    put(base, alloc_rva, {0x48, 0x89, 0xC8, 0x48, 0x89, 0xD1, 0x48, 0x89, 0xC2, 0xE9, 0, 0, 0, 0,
-                          0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0});
-    write(base + alloc_rva + 16u, &allocate);
+    install_allocator(base);
     put(base, slot_rva, {0});
     put(base, 0x0ABB8E50u, {0});
     CHECK(register_native_store(registry, reinterpret_cast<uintptr_t>(base), image_size, ready, nullptr) == VISE_OK);
@@ -184,6 +198,7 @@ void run(bool mismatch)
     if (mismatch) {
         CHECK(call(cost_set, {20, 50, 0}) == 4);
         CHECK(call(cost_clear, {20}) == 0);
+        CHECK(copy_price(20, 10) == -2);
         shutdown_native_store();
         return;
     }
@@ -194,6 +209,7 @@ void run(bool mismatch)
     thread_ready = false;
     CHECK(call(cost_set, {20, 1, 0}) < 0);
     CHECK(call(cost_clear, {20}) < 0);
+    CHECK(copy_price(20, 10) == -1);
     thread_ready = true;
     CHECK(call(cost_set, {0, 1, 0}) < 0);
     CHECK(call(cost_clear, {0}) < 0);
@@ -209,6 +225,7 @@ void run(bool mismatch)
     CHECK(call(cost_clear, {5}) == 1);
     CHECK(call(cost_set, {20, 0, 50}) == 2);
     CHECK(call(cost_set, {20, 10000000, 50}) == 2);
+    CHECK(copy_price(20, 10) == 2);
     CHECK(call(store_info, {20}) == -1);
     CHECK(base[source_rva] == 0x41);
     db.count = 1;
@@ -251,6 +268,54 @@ void run(bool mismatch)
     CHECK(call(cost_clear, {0xFFFFFFFFu}) == 1);
     db.expect({10, 20, 30, 50});
 
+    // A copied price is the template's, with lists of its own and no unlocks.
+    uint32_t unlock = 7u;
+    first.b.unlocks = &unlock;
+    first.b.requirements = first.b.capacity = 1;
+    db.records[2].metadata[1] = 30; // the game's records name their item twice
+    refuse_alloc = true;
+    CHECK(copy_price(60, 30) == -5);
+    refuse_alloc = false;
+    db.expect({10, 20, 30, 50});
+    CHECK(copy_price(60, 30) == 1);
+    db.expect({10, 20, 30, 50, 60});
+    const Record copy = db.at(60);
+    CHECK(copy.tag == 2 && copy.metadata[0] == 3 && copy.metadata[1] == 60);
+    CHECK(copy.variant != &first.b && copy.count == 1 && copy.cap == 1);
+    CHECK(copy.variant->id == 22 && copy.variant->unlocks == nullptr && copy.variant->requirements == 0);
+    CHECK(copy.variant->currency != &first.other && copy.variant->currency->hash == 0xDEAD && db.amount(60) == 20);
+    CHECK(db.at(30).variant == &first.b && first.b.requirements == 1 && first.b.currency == &first.other);
+    CHECK(copy_price(60, 10) == 1 && db.amount(60) == 20); // keeps the one it has
+    CHECK(copy_price(70, 71) == -4);
+    // An item's own price only tells whether it has one.
+    const auto before_asking = used;
+    CHECK(copy_price(30, 30) == 1 && copy_price(71, 71) == -4);
+    CHECK(used == before_asking);
+    db.expect({10, 20, 30, 50, 60});
+
+    // Several go in with one copy of the table, whatever their order.
+    PriceCopy copies[]{{80, 30}, {70, 71}, {60, 30}, {5, 10}, {75, 10}};
+    const auto results = [&](std::initializer_list<int32_t> expected) {
+        native_store_copy_prices(copies);
+        std::size_t i = 0;
+        for (int32_t result : expected)
+            CHECK(copies[i++].result == result);
+    };
+    refuse_alloc = true;
+    results({-5, -4, 1, -5, -5});
+    refuse_alloc = false;
+    const auto before_several = used;
+    results({1, -4, 1, 1, 1});
+    db.expect({5, 10, 20, 30, 50, 60, 75, 80});
+    CHECK(used - before_several == 3 * (48 + 16) + 8 * sizeof(Record));
+    CHECK(db.amount(80) == 20 && db.amount(5) == 100 && db.amount(75) == 100);
+    const auto after_several = used;
+    results({1, -4, 1, 1, 1});
+    CHECK(used == after_several);
+    first.b.unlocks = nullptr;
+    first.b.requirements = first.b.capacity = 0;
+    db.records[3].metadata[1] = 4; // 5 went in before 30
+
     // Replace even a non-cash stock record and preserve all of its bytes.
     const Record stock = first.records[1];
     CHECK(call(cost_set, {30, 200, 50}) == 1);
@@ -290,8 +355,10 @@ void run(bool mismatch)
     second.other.amount = 500;
     db = {{}, second.records, 3, 7};
     ::Sleep(1050u);
+    const auto before_keep = used;
     keep_native_store();
     db.expect({10, 20, 25, 30, 35, 50});
+    CHECK(used - before_keep == 4 * (48 + 16) + 6 * sizeof(Record)); // one copy of the table
     CHECK(db.amount(20) == 700 && db.at(20).variant != variant);
     CHECK(db.amount(25) == 77 && db.amount(30) == 89 && db.amount(35) == 90);
     CHECK(call(cost_clear, {30}) == 1);
@@ -337,6 +404,7 @@ void run(bool mismatch)
     CHECK(call(cost_clear, {10}) == -2);
     write(base + slot_rva, &next);
     CHECK(call(cost_set, {10, 1, 0}) == -1);
+    CHECK(copy_price(20, 10) == -2);
     CHECK(next.amount(10) == 451);
 
     shutdown_native_store();
@@ -353,11 +421,103 @@ void run(bool mismatch)
     CHECK(call(cost_clear, {10}) < 0);
 }
 
+struct UiLabel {
+    uint32_t type;
+    uint32_t* texts;
+    uint16_t count = 1, cap = 1;
+};
+
+struct UiEntry {
+    uint32_t key;
+    uint32_t item;
+    uint32_t padding[2]{};
+    UiLabel* labels;
+    uint16_t count = 1, cap = 1;
+    void* records = nullptr;
+    uint16_t record_count = 0, record_cap = 0;
+};
+
+static_assert(sizeof(UiLabel) == 0x18 && sizeof(UiEntry) == 0x30 && offsetof(UiEntry, labels) == 0x10);
+
+// An item's description: changed, cleared, and with no room for another text.
+void run_descriptions()
+{
+    constexpr uint32_t label_desc = 0x6BB4C3BCu; // joaat("LABEL_TYPE_DESC")
+    auto* base = static_cast<uint8_t*>(::VirtualAlloc(nullptr, image_size, MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    CHECK(base);
+    install_allocator(base);
+    // The game's text lookup, which knows no text.
+    put(base, text_rva, {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x45, 0x31, 0xC9, 0x31, 0xF6,
+                         0x31, 0xC0, 0x48, 0x83, 0xC4, 0x40, 0x5B, 0x5F, 0x5E, 0xC3});
+    NativeRegistry registry;
+    install_items(base, registry);
+    uint32_t stock_text = 77u;
+    UiLabel stock_label{label_desc, &stock_text};
+    UiEntry stock{10u, 10u, {}, &stock_label};
+    write(base + 0x110u, &stock);
+    write(base + 0x118u, uint16_t{1u});
+    write(base + 0x11Au, uint16_t{1u});
+
+    const auto describe = [](uint32_t item, const char* words) {
+        return native_item_register_labeled(item, 10u, nullptr, 0u, 0u, nullptr, nullptr, words);
+    };
+    const auto description = [&](uint32_t item) -> uint32_t {
+        const auto* entry = *reinterpret_cast<UiEntry* const*>(base + 0x110u);
+        for (auto left = *reinterpret_cast<const uint16_t*>(base + 0x118u); left != 0u; --left, ++entry) {
+            if (entry->key == item) {
+                CHECK(entry->count == 1u && entry->labels->type == label_desc && entry->labels->count == 1u);
+                return *entry->labels->texts;
+            }
+        }
+        return 0u;
+    };
+    using Lookup = const char* (*)(void*, uint32_t, uint8_t);
+    const auto shows = [&](uint32_t item, const char* words) {
+        const char* text = reinterpret_cast<Lookup>(base + text_rva)(nullptr, description(item), 0u);
+        return text && std::strcmp(text, words) == 0;
+    };
+    const auto set_text = [&](uint32_t hash) {
+        NativeCallContext ctx{};
+        CHECK(ctx.push_u64(hash) && ctx.push_u64(reinterpret_cast<uintptr_t>("text")));
+        CHECK(registry.invoke(text_set, ctx) == VISE_OK);
+        return static_cast<int32_t>(ctx.returns[0]) == 1;
+    };
+
+    // More changes than there is room for texts.
+    char words[32];
+    for (int i = 0; i < 600; ++i) {
+        std::snprintf(words, sizeof(words), "Description %d", i);
+        CHECK(describe(20u, words) == 1);
+    }
+    CHECK(shows(20u, "Description 599"));
+    CHECK(description(10u) == stock_text);
+
+    CHECK(describe(20u, nullptr) == 1);
+    CHECK(description(20u) == stock_text);
+    CHECK(describe(20u, "Back again") == 1);
+    CHECK(shows(20u, "Back again"));
+
+    uint32_t texts = 0u;
+    while (texts < 600u && set_text(1000u + texts))
+        ++texts;
+    CHECK(texts > 0u && texts < 600u);
+    CHECK(describe(30u, "No room") == -4);
+    CHECK(describe(20u, "Still changes") == 1);
+    CHECK(shows(20u, "Still changes"));
+
+    shutdown_native_items();
+    restore_native_clothing_arrays();
+    CHECK(*reinterpret_cast<UiEntry* const*>(base + 0x110u) == &stock);
+}
+
 } // namespace
 
-int main(int argc, char**)
+int main(int argc, char** argv)
 {
-    run(argc > 1);
+    if (argc > 1 && std::strcmp(argv[1], "descriptions") == 0)
+        run_descriptions();
+    else
+        run(argc > 1);
     std::puts("native store tests passed");
     return 0;
 }

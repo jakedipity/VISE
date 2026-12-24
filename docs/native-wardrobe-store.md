@@ -132,7 +132,8 @@ Use a nonzero item hash and a price from 0 through 10,000,000 dollars. The game 
 the low 32 bits of each hash. A new price copies the first variant of the template
 when it charges only cash and has no unlock requirements. Pass zero or an unsuitable
 template to use the first eligible record. Repeated calls update the amount in place.
-VISE retries queued prices and reapplies them after a table reload, at most once a second.
+VISE retries queued prices and reapplies them after a table reload, at most once a second and
+with one copy of the table.
 
 An explicit price takes precedence over `_STORE_ITEM_ADD` for the same hash in either
 call order. Clearing it restores the current table's original 0x28-byte record. If

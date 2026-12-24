@@ -61,6 +61,7 @@
 #include <vise/native_registry.hpp>
 
 #include <cstdint>
+#include <span>
 
 namespace vise::core {
 
@@ -69,6 +70,17 @@ using NativeStoreThreadReady = bool (*)() noexcept;
 
 vise_status_t register_native_store(NativeRegistry& registry, uintptr_t image_base, uint32_t image_size,
                                     NativeStoreThreadReady thread_ready, NativeStoreLog log) noexcept;
+
+struct PriceCopy {
+    uint32_t hash;
+    uint32_t template_hash;
+    // 1 = it has a price (kept if it already had), 2 = cost table not loaded yet,
+    // -1 not ready, -2 prices are off or it faulted, -4 the template has none, -5 / -6 not added.
+    int32_t result = -1;
+};
+// Gives each `hash` (each only once) a copy of its template's price record, all
+// with one copy of the cost table. Script thread only.
+void native_store_copy_prices(std::span<PriceCopy> copies) noexcept;
 
 // Call on the game script thread each tick; at most once a second it puts
 // price records back if the game reloaded its cost table, and prices items
